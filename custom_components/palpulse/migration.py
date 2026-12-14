@@ -534,9 +534,18 @@ class LegacyMigration:
             "Undo remains available."
         )
 
+    async def _assert_no_protected_recovery(self) -> None:
+        from .unified_cost_recovery import active_recovery
+        data = getattr(self.hass, "data", {})
+        importer = data.get(DOMAIN, {}).get(self.entry.entry_id)
+        if (data.get(f"{DOMAIN}_cost_reconcile_active", {}).get(self.entry.entry_id)
+                or (importer is not None and await active_recovery(self.hass, importer.mac))):
+            raise HomeAssistantError("Finish protected monetary recovery before modifying history")
+
     async def async_migrate(self) -> None:
         """Start a planned import, or safely resume an interrupted attempt."""
         async with self._lock:
+            await self._assert_no_protected_recovery()
             try:
                 if self.journal.get("status") in {"prepared", "applying", "failed"}:
                     await self._resume_locked()
@@ -626,6 +635,7 @@ class LegacyMigration:
     async def async_resume(self) -> None:
         """Explicit resume button; never starts a new unpreviewed migration."""
         async with self._lock:
+            await self._assert_no_protected_recovery()
             try:
                 await self._resume_locked()
             except Exception as err:
@@ -642,6 +652,7 @@ class LegacyMigration:
     async def async_undo(self) -> None:
         """Remove ONLY journalled target hours before cutover, with a new backup."""
         async with self._lock:
+            await self._assert_no_protected_recovery()
             self._stage_update(
                 "checking_undo", message="Validating journal and previously imported rows"
             )

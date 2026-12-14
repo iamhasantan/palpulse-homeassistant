@@ -97,6 +97,10 @@ async def repair_gap(hass, entry_id: str, gap_start: int) -> dict:
         backup_id = await manager._backup("before exact hourly energy gap repair")
 
     async with importer._lock:
+        from .unified_cost_recovery import active_recovery
+        if (hass.data.get(f"{DOMAIN}_cost_reconcile_active", {}).get(entry_id)
+                or await active_recovery(hass, importer.mac)):
+            raise ValueError("Finish protected cost recovery before altering historical energy")
         if manager.busy or (cost_manager is not None and cost_manager.busy):
             raise ValueError("A migration started while preparing the repair")
         rows = await _read_energy(hass, importer.statistic_id)

@@ -141,6 +141,11 @@ async def auto_resume_private_beta_journal(hass, entry) -> dict:
         return {"status": "disabled"}
     store = _store(hass, entry.data["meter_mac"])
     saved = await store.async_load() or {}
+    from . import unified_cost_recovery as unified
+    mac = entry.data["meter_mac"]
+    if (await unified.active_recovery(hass, mac)
+            or unified.is_overlapping(await unified.originals(hass, mac))):
+        return {"status": "requires_manual_review", "reason": "Assess protected repairs in Hourly history"}
     if saved.get("status") not in INCOMPLETE:
         return {"status": "idle"}
     # Only resume a previously confirmed job with partial monetary writes.
@@ -282,6 +287,12 @@ async def launch(
         if jobs.get(entry_id, {}).get("status") == "running":
             return {"started": False, "message": "A cost repair is already running"}
         saved = await _store(hass, entry.data["meter_mac"]).async_load() or {}
+        from . import unified_cost_recovery as unified
+        mac = entry.data["meter_mac"]
+        if (await unified.active_recovery(hass, mac)
+                or unified.is_overlapping(await unified.originals(hass, mac))):
+            return {"started": False, "resume_required": True,
+                    "message": "Use Hourly history > Assess missing costs to recover both protected repairs"}
         incomplete = saved.get("status") in INCOMPLETE
 
         if resume:
