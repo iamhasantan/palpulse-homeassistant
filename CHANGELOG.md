@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 1.0.1b6
+
+### What's Changed
+
+- **Protected overlapping cost recovery:** Hourly history can now assess two stopped monetary repairs together, validate every frozen original/target value, rebuild affected local billing days from current Recorder energy and dated tariffs, and carry the cumulative correction into the newer live tail without repricing later charges.
+- A missing old backup is not silently substituted. Explicitly confirm a fresh Recorder-inclusive backup of the current state; preserve both original journals and their backup references in an archive. The original pre-repair restore point remains unavailable if it was deleted.
+- Persist the reviewed plan before the first upsert; verify batches, retain evidence through interruption, and pause live monetary writes (queueing new jobs) only while a new recovery journal is active. Energy and meter persistence are unchanged.
+- Stop automatic historical repair attempts while overlapping journals require admin intervention. General live cost retries remain independent.
+- Refuse unsafe cases, including unexpected monetary values, ambiguous energy/tariffs, changed evidence, unsupported anchors, or a tail whose first charge cannot be independently tied to the previous boundary. Unpriceable hours are not invented.
+
 ## 1.0.1b5
 
 ### What's Changed

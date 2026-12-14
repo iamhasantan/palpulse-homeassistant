@@ -381,6 +381,10 @@ async def apply_cost_reconciliation(
     try:
         store = Store(hass, 1, f"{DOMAIN}_cost_reconcile_{importer.mac}")
         saved = await store.async_load() or {}
+        from . import unified_cost_recovery as unified
+        if (await unified.active_recovery(hass, importer.mac)
+                or unified.is_overlapping(await unified.originals(hass, importer.mac))):
+            raise ValueError("Use Hourly history > Assess missing costs to recover both protected repairs")
         incomplete = saved.get("status") in ("prepared", "writing", "verified")
         if incomplete:
             day_recalculation = bool(saved.get("day_recalculation"))

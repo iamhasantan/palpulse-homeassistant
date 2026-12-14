@@ -384,6 +384,12 @@ async def ws_save_settings(hass, connection, msg) -> None:
             "saved": False, "message": "A cost reconciliation is in progress. Finish it before editing tariffs.",
         })
         return
+    from .unified_cost_recovery import active_recovery
+    if await active_recovery(hass, entry.data.get("meter_mac", "")):
+        connection.send_result(msg["id"], {
+            "saved": False, "message": "Finish the saved protected cost recovery before editing settings.",
+        })
+        return
     previous = dict(entry.options)
     try:
         updated = normalize_settings(

@@ -233,6 +233,13 @@ class PalPulseCostRecorder:
         async with self._lock:
             self._last_retry_utc = int(time.time())
             self._retry_count += 1
+            from .unified_cost_recovery import active_recovery
+            if await active_recovery(self.hass, self.mac):
+                self._missing_cost_repair_guidance = (
+                    "Protected cost recovery interrupted. Assess and resume in Hourly history."
+                )
+                await self._store.async_save(self._snapshot())
+                return
             if self._pending:
                 await self._store.async_save(self._snapshot())
                 await self._drain_pending()
@@ -249,6 +256,14 @@ class PalPulseCostRecorder:
         if now - self._last_missing_cost_check >= 1800:
             self._last_missing_cost_check = now
             try:
+                from . import unified_cost_recovery as unified
+                if unified.is_overlapping(await unified.originals(self.hass, self.mac)):
+                    self._missing_cost_repair_guidance = (
+                        "Overlapping protected repairs require manual assessment in Hourly history"
+                    )
+                    # Recheck journal state next interval, but do not repeatedly
+                    # invoke a repair that cannot run without admin approval.
+                    return
                 from .missing_cost_repair import apply
                 result = await apply(
                     self.hass, self.entry, confirm=True, automatic=True,
@@ -640,6 +655,11 @@ class PalPulseCostRecorder:
         )
 
     async def _drain_pending(self) -> None:
+        from .unified_cost_recovery import active_recovery
+        if await active_recovery(self.hass, self.mac):
+            # Incoming minute jobs remain durable. Do not extend a cumulative
+            # monetary tail while a partially written recovery owns it.
+            return
         for item in tuple(self._pending):
             try:
                 await self._repair_pending_tariff(item)

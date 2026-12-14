@@ -74,6 +74,10 @@ async def preview(hass, entry) -> dict:
         return {"status": "unavailable", "reason": "Cost recording is not enabled"}
     saved = await _store(hass, importer.mac).async_load() or {}
     legacy = await _legacy_store(hass, importer.mac).async_load() or {}
+    from . import unified_cost_recovery as unified
+    if (await unified.active_recovery(hass, importer.mac)
+            or unified.is_overlapping({"cost_reconcile": legacy, "missing_cost_repair": saved})):
+        return await unified.preview(hass, entry)
     if saved.get("status") in ("prepared", "writing"):
         plan = saved["plan"]
         return {
@@ -128,6 +132,14 @@ async def apply(hass, entry, *, confirm: bool, digest: str | None = None,
         raise ValueError("Recorder, cost writer or verified backup manager unavailable")
     if manager.busy or (cost_manager is not None and cost_manager.busy):
         raise ValueError("A historical migration is running")
+    from . import unified_cost_recovery as unified
+    current = await _store(hass, importer.mac).async_load() or {}
+    legacy = await _legacy_store(hass, importer.mac).async_load() or {}
+    if (await unified.active_recovery(hass, importer.mac)
+            or unified.is_overlapping({"cost_reconcile": legacy, "missing_cost_repair": current})):
+        if automatic:
+            raise ValueError("Overlapping protected repairs require manual assessment in Hourly history")
+        return await unified.apply(hass, entry, confirm=confirm, expected_digest=digest)
     active = hass.data.setdefault(f"{DOMAIN}_cost_reconcile_active", {})
     if active.get(entry.entry_id):
         raise ValueError("Another cost correction is active")
