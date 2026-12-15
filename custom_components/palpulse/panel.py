@@ -13,7 +13,8 @@ from .panel_api import async_register_panel_api
 
 _LOGGER = logging.getLogger(__name__)
 PANEL_PATH = "palpulse"
-PANEL_MODULE = "/api/palpulse_frontend/palpulse-panel.js?v=1.0.1b5"
+PANEL_VERSION = "1.0.1"
+PANEL_MODULE = f"/api/palpulse_frontend/palpulse-panel.js?v={PANEL_VERSION}"
 PANEL_KEY = f"{DOMAIN}_panel_registered"
 STATIC_KEY = f"{DOMAIN}_panel_static_registered"
 
@@ -46,7 +47,7 @@ async def async_setup_panel(hass) -> None:
         module_url=PANEL_MODULE,
         require_admin=True,
         config_panel_domain=DOMAIN,
-        config={},
+        config={"version": PANEL_VERSION},
     )
     hass.data[PANEL_KEY] = True
 

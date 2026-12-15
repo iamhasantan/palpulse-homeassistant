@@ -1,108 +1,115 @@
-# PalPulse for Home Assistant
+<p align="center">
+  <img src="custom_components/palpulse/brand/icon.png" alt="PalPulse" width="112">
+</p>
 
-**Local Powerpal energy monitoring, historical statistics, electricity costs and intelligent recovery.**
+<h1 align="center">PalPulse for Home Assistant</h1>
 
-PalPulse connects Powerpal electricity meters to Home Assistant through ESPHome, providing accurate, timestamped energy monitoring without relying on a cloud service.
+<p align="center">Your Powerpal. Your electricity data. All in Home Assistant.</p>
 
-Built for users who want greater control over their electricity data, PalPulse combines live monitoring, historical energy statistics, tariff-based cost calculations and resilient data recovery in a native Home Assistant experience.
+<p align="center">
+  <a href="https://github.com/iamhasantan/palpulse-homeassistant/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/iamhasantan/palpulse-homeassistant"></a>
+  <a href="https://github.com/iamhasantan/palpulse-homeassistant/actions/workflows/ci.yml"><img alt="Tests" src="https://github.com/iamhasantan/palpulse-homeassistant/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-blue"></a>
+  <img alt="Home Assistant 2026.11.1 or newer" src="https://img.shields.io/badge/Home%20Assistant-2026.11.1%2B-41BDF5">
+</p>
 
-## Features
+PalPulse connects your Powerpal electricity monitor to Home Assistant through an ESP32 running ESPHome. It records when electricity was actually used, calculates what it cost under your retailer's tariff, and helps recover data after interruptions.
 
-### Energy monitoring
+Everything runs locally. There is no separate PalPulse cloud service, subscription or account to set up.
 
-- Live electricity consumption and power monitoring through Bluetooth Low Energy.
-- Timestamped hourly energy statistics for Home Assistant's Energy dashboard.
-- Cumulative energy tracking with continuity checks and duplicate protection.
-- Historical energy consumption, trends and usage analysis.
-- Support for multiple Powerpal meters.
+## Why we built PalPulse
 
-### Electricity pricing and cost tracking
+PalPulse started with a simple frustration: seeing live electricity usage was easy enough, but keeping an accurate, continuous history in Home Assistant was a different story.
 
-- Flat-rate and time-of-use electricity tariffs.
-- Configurable peak, off-peak and free-electricity periods.
-- Weekday and weekend pricing schedules.
-- Daily free-energy allowances, excess rates and supply charges.
-- Historical tariff versions with effective dates.
-- Electricity cost statistics integrated with the Home Assistant Energy dashboard.
+A restart, a Bluetooth dropout or a network interruption could leave gaps that needed manual investigation. Electricity plans with free hours, daily caps and different rates made the cost side even more difficult. We wanted to know what our household had actually used and what it had cost without constantly checking whether the data was still right.
 
-### Reliable history and automatic recovery
+Rather than building another live power sensor, we set out to make the history just as important as the latest reading. We wanted an integration that remembers where it left off, can recover what the meter still knows, and is honest about anything it cannot recover.
 
-- Acknowledged ESPHome history delivery with automatic service discovery.
-- Buffered measurement replay following connection interruptions.
-- Persistent ESP32 checkpoints and recovery state.
-- Automatic retry of interrupted energy and cost processing.
-- Detection of missing, delayed and incomplete hourly records.
-- Evidence-based recovery using verified meter counters and Recorder statistics.
-- Protection against duplicate measurements, incorrect timestamps and unsupported estimates.
+That is what PalPulse is built around.
 
-### Historical data and migration
+## What makes PalPulse different?
 
-- Import compatible energy and cost history from previous integrations.
-- Preserve existing consumption history during migration.
-- Preview and validate historical data before making changes.
-- Backup-first import, recovery and rollback workflows.
-- Tools for reviewing and repairing independently verifiable historical gaps.
-- Preview and recalculate a complete local billing day's electricity costs from verified energy and the dated tariff, with backup-first cumulative rebase of later recorded charges. See [Full-day cost recalculation](docs/day-cost-recalculation.md).
-- Auditable corrections with preserved original records and recovery journals.
+| A basic live-reading setup | PalPulse |
+| --- | --- |
+| Publishes the latest reading as it arrives | Imports timestamped hourly history, including recoverable buffered measurements |
+| A connection interruption can leave gaps | Acknowledged history, persistent checkpoints and buffered replay help recover measurements |
+| A single electricity rate or separate cost templates | Flat and time-of-use pricing, free electricity allowances, excess rates and supply charges |
+| Today's tariff may be applied to older usage | Dated tariff profiles let historical calculations use the rates effective at the time |
+| Missing or inconsistent statistics need manual investigation | Built-in integrity checks, automatic retries and evidence-based recovery tools |
+| Re-importing data can risk duplicate counts | Meter counter continuity checks, duplicate protection and verified Recorder writes |
+| Moving to a new integration can leave history behind | Preview, import and undo compatible historical energy and cost statistics |
 
-### Integrated management dashboard
+This compares common live-reading approaches, not every version of every Powerpal integration. Other projects may support some of the same features.
 
-- Dedicated PalPulse interface in the Home Assistant sidebar.
-- Real-time monitoring and integration health.
-- Interactive electricity tariff configuration.
-- Hourly energy and cost history.
-- Missing-data and recovery diagnostics.
-- ESP32 connection, checkpoint and replay management.
-- Historical migration and backup controls.
-- CSV export for further analysis.
+### History that survives interruptions
 
-### Privacy and local operation
+With compatible PalPulse ESPHome firmware, the ESP32 and Home Assistant keep track of acknowledged measurements. When data is delayed, the firmware can replay records that are still available in the Powerpal buffer. Measurements are attributed to their original time, not simply the time they arrive.
 
-- Local communication between Powerpal, ESPHome and Home Assistant.
-- No mandatory cloud account or external data service.
-- Energy history stored within Home Assistant.
-- Open-source implementation with configurable local infrastructure.
+Persistent checkpoints, counter checks and duplicate protection help maintain continuity across restarts. Where the underlying evidence is missing, PalPulse leaves the gap visible rather than inventing usage.
 
-## Designed for data integrity
+### Electricity costs that reflect your plan
 
-PalPulse prioritises verifiable measurements and consistent historical statistics.
+PalPulse supports simple flat rates as well as more complicated electricity contracts:
 
-When data is delayed or interrupted, the integration attempts safe recovery using available meter and Recorder evidence. Measurements that cannot be independently reconstructed remain identified as missing rather than being replaced with fabricated values.
+- Peak, shoulder and off-peak rates, with separate weekday and weekend schedules.
+- Free electricity windows, daily free-energy limits and paid excess usage.
+- Daily supply charges and dated tariff versions.
 
-Historical corrections are protected by validation, backups and recovery safeguards.
+Australian plans such as Red Energy Power5 are a good example of why this matters. Electricity can be free for part of the day, but only up to a daily allowance. Once the allowance is used, the excess must be charged at the correct rate. PalPulse lets you enter those terms instead of trying to squeeze the entire plan into one price per kWh.
 
-## Compatibility
+Actual retailer rates must be entered by the user. Cost figures are estimates, not a replacement for your electricity bill.
 
-- **Home Assistant:** Core 2026.11.1 or newer.
-- **Hardware:** Compatible Powerpal electricity meter and ESP32.
-- **Firmware:** [PalPulse ESPHome component](https://github.com/iamhasantan/palpulse-esphome), with compatible firmware required for reliable-history acknowledgements and replay.
-- **Connectivity:** ESPHome native API and Bluetooth Low Energy.
+### Recovery that takes data integrity seriously
 
-## Installation
+Routine energy and cost retries happen in the background. PalPulse can also identify mature missing hours, recover certain independently verifiable gaps and resume interrupted work.
 
-1. Open **Home Assistant → Settings → Marketplace → Add from link**, and enter `https://github.com/iamhasantan/palpulse-homeassistant`.
-2. Install **PalPulse for Home Assistant**. For an existing installation, choose the latest available version under Updates.
-3. Restart Home Assistant after updating and add **PalPulse for Home Assistant** under **Settings → Devices & services → Add integration**, entering your Powerpal meter's BLE MAC address.
-4. Connect your ESP32 using the companion PalPulse ESPHome component and enable native history events. Allow the ESPHome device to perform Home Assistant actions.
-5. Confirm that history is recording before selecting PalPulse as your Energy dashboard grid-consumption source.
+Larger historical corrections use a reviewed plan, a verified Recorder-inclusive backup and a durable journal. Each batch is checked against the saved evidence and read back from Recorder before progress is recorded. If a correction cannot be verified, PalPulse stops rather than forcing an overwrite.
 
-**Do not add both the original ESPHome cumulative-energy sensor and PalPulse's timestamped energy statistic as grid-consumption sources.** See the [setup and recovery guide](docs/setup-and-recovery.md) for firmware configuration, migration and troubleshooting.
+You can preview a complete billing day and recalculate its charges without changing the underlying energy history. Later recorded hourly charges are preserved when their cumulative totals need to be adjusted.
 
-## Project status
+### Built into Home Assistant
 
-PalPulse is an open-source integration under active development.
+The PalPulse sidebar brings together live status, electricity pricing, hourly energy and cost history, ESP32 recovery, migration, settings and backup controls. You can export recent hourly data as CSV or use the native Home Assistant Energy dashboard.
 
-The current release is experimental and intended for testing and feedback. Electricity cost calculations are estimates and should be verified against the applicable retailer tariff.
+Multiple Powerpal meters are supported. PalPulse does not replace unrelated energy sources or dashboards.
 
-**A Home Assistant backup, including Recorder history, is recommended before installation or upgrade.** Preserve your ESP32's NVS data when changing firmware.
+## Getting started
 
-## Links
+**Requirements:** Home Assistant Core 2026.11.1 or newer, a compatible Powerpal meter, an ESP32 and the [PalPulse ESPHome component](https://github.com/iamhasantan/palpulse-esphome).
 
-- [PalPulse for Home Assistant](https://github.com/iamhasantan/palpulse-homeassistant)
-- [PalPulse ESPHome component](https://github.com/iamhasantan/palpulse-esphome)
-- [Installation and recovery guide](docs/setup-and-recovery.md)
-- [Technical documentation](docs/advanced.md)
-- [Version changelog](CHANGELOG.md)
-- [Issues and feedback](https://github.com/iamhasantan/palpulse-homeassistant/issues)
+1. In Home Assistant, open **Settings > Marketplace > Add from link** and add `https://github.com/iamhasantan/palpulse-homeassistant`. If you use HACS instead, add the same repository as a custom integration.
+2. Install PalPulse and restart Home Assistant.
+3. Open **Settings > Devices & services > Add integration**, select **PalPulse for Home Assistant**, and enter the Powerpal BLE MAC address.
+4. Configure the ESP32 using the [ESPHome companion project](https://github.com/iamhasantan/palpulse-esphome). Enable native history events and allow the ESPHome device to perform Home Assistant actions.
+5. Check that completed hours are appearing in PalPulse before adding its energy statistic to the Home Assistant Energy dashboard.
 
-PalPulse is a community project and is not an official Powerpal or Home Assistant integration. Licensed under [MIT](LICENSE). Thanks to the community contributors whose public protocol research helped inform its development.
+Do not select both the original ESPHome cumulative sensor and the PalPulse energy statistic for the same grid consumption source. That would count the same electricity twice.
+
+For firmware configuration, updates and migration, follow the [installation and recovery guide](docs/setup-and-recovery.md).
+
+## Where we're going next
+
+The aim is to make PalPulse something you can install, configure and largely forget about.
+
+We're working towards a single background recovery coordinator that can detect problems, establish what happened, repair independently verified data and continue after a restart without routine intervention. An independent, durable energy and cost ledger is part of that direction, so Recorder can eventually be rebuilt from trusted PalPulse records instead of being the only source of historical evidence.
+
+Other areas on the roadmap include an integrity dashboard with repair history, configurable automatic recovery, smarter retry and backup management, and more testing with real Home Assistant Recorder databases under network outages, restarts and delayed writes.
+
+These are planned improvements, not promises about what the current release can already do. Some historical corrections still require administrator approval, and missing source measurements or ambiguous tariffs may always need human review.
+
+## Upgrading and support
+
+The first regular release is **1.0.1**. Existing installations can update in place; retain your meter entry, ESP32 NVS data, backups and recovery journals. Make a Home Assistant backup that includes Recorder history before upgrading.
+
+PalPulse has automated accounting, recovery and integration validation tests. Production histories and retailer contracts vary, so review the Energy dashboard and compare costs against your actual bill.
+
+- [Release notes and downloads](https://github.com/iamhasantan/palpulse-homeassistant/releases/latest)
+- [Changelog](CHANGELOG.md)
+- [Installation and recovery](docs/setup-and-recovery.md)
+- [Full-day cost recalculation](docs/day-cost-recalculation.md)
+- [Technical notes](docs/advanced.md)
+- [Report a problem or suggest an improvement](https://github.com/iamhasantan/palpulse-homeassistant/issues)
+
+Please include your Home Assistant, PalPulse and ESPHome versions, a description of the issue and relevant anonymised logs when reporting a problem.
+
+PalPulse is an independent community project, not affiliated with Powerpal or Home Assistant. It is licensed under the [MIT licence](LICENSE). Thank you to everyone who has shared their Powerpal protocol research and helped test the integration.
