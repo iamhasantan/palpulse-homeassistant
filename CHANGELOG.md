@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 1.0.1b7
+
+### What's Changed
+
+- **Recorder verification race:** After a protected recovery upsert, wait for the exact persisted monetary values with bounded read-only retries. Recorder can dequeue a task before its transaction is visible; a queue barrier alone is not proof of a committed batch.
+- Do not resubmit writes while waiting. Stop on unexpected values or a bounded timeout, retain the original approved plan and backup, and identify the failing batch and monetary values.
+- Resume existing 1.0.1b6 recovery journals unchanged, including rows committed after the prior journal checkpoint. Show verified progress and the last stop reason in Hourly history.
+- Regression coverage for delayed Recorder visibility, timeouts without resubmission, and fail-closed unexpected readbacks. Energy and ESP32 persistence are unchanged.
+
 ## 1.0.1b6
 
 ### What's Changed

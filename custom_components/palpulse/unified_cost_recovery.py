@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import datetime, timezone
 import time
 
@@ -20,6 +21,46 @@ from .unified_cost_plan import (
 )
 
 KINDS = ("cost_reconcile", "missing_cost_repair")
+_LOGGER = logging.getLogger(__name__)
+# Recorder imports are queued. A queue barrier can return before a dequeued
+# import has committed (or before a requeued import runs). Read back exact
+# values with a bounded wait, rather than re-submit or assume success.
+VERIFY_DELAYS = (0, .1, .25, .5, 1, 2, 4) + (5,) * 10
+
+
+async def verify_batch(hass, statistic_id, chunk, offset):
+    """Wait for the queued upsert to become observable, without writing again."""
+    pending = []
+    for delay in VERIFY_DELAYS:
+        if delay:
+            await asyncio.sleep(delay)
+        confirmed = await _read(
+            hass, (statistic_id,), chunk[0]["start"], chunk[-1]["start"]+HOUR,
+        )
+        by_hour = {int(r["start"]): r for r in confirmed.get(statistic_id, [])}
+        pending = []
+        for item in chunk:
+            stamp = item["start"]
+            actual = pair(by_hour.get(stamp))
+            target = (item["new_sum"], item["new_state"])
+            if matches(actual, target):
+                continue
+            original = (item["old_sum"], item["old_state"])
+            if not matches(actual, original):
+                raise ValueError(
+                    f"Unexpected Recorder value during recovery batch {offset//12+1}, "
+                    f"UTC {stamp}: actual={actual}, original={original}, target={target}. "
+                    "Journal retained; no further batch submitted"
+                )
+            pending.append((stamp, actual, target))
+        if not pending:
+            return
+    stamp, actual, target = pending[0]
+    raise ValueError(
+        f"Recorder verification timed out for recovery batch {offset//12+1}; "
+        f"{len(pending)} row(s) still original, first UTC {stamp}: "
+        f"actual={actual}, target={target}. Journal retained; no further batch submitted"
+    )
 
 
 def store(hass, mac, kind="unified_cost_recovery"):
@@ -142,7 +183,12 @@ async def preview(hass, entry):
             if saved.get("status") in INCOMPLETE:
                 await manager._verify_prior_backup(saved["backup_id"])
                 await check_resume(hass, entry, importer, writer, saved)
-                return report(saved["plan"], resume=True)
+                result = report(saved["plan"], resume=True)
+                result["rows_committed"] = int(saved.get("rows_committed", 0))
+                result["planned_rows"] = len(saved["plan"]["rows"])
+                if saved.get("last_error"):
+                    result["reason"] += " Last stop: " + saved["last_error"]
+                return result
             plan, _ = await assess_locked(hass, entry, importer, writer)
             return report(plan)
 
@@ -213,15 +259,20 @@ async def apply(hass, entry, *, confirm, expected_digest):
                         await asyncio.wait_for(
                             get_instance(hass).async_block_till_done(), timeout=180,
                         )
-                    confirmed = await _read(
-                        hass, (writer.statistic_id,),
-                        chunk[0]["start"], chunk[-1]["start"]+HOUR,
-                    )
-                    by_hour = {int(r["start"]): r for r in confirmed.get(writer.statistic_id, [])}
-                    if any(not matches(pair(by_hour.get(item["start"])),
-                                       (item["new_sum"], item["new_state"])) for item in chunk):
-                        raise ValueError("Recorder did not verify protected recovery batch")
+                    try:
+                        await asyncio.wait_for(
+                            verify_batch(hass, writer.statistic_id, chunk, offset),
+                            timeout=90,
+                        )
+                    except (ValueError, TimeoutError) as err:
+                        saved["last_error"] = str(err) or (
+                            f"Recorder read timed out in recovery batch {offset//12+1}"
+                        )
+                        await journal_store.async_save(saved)
+                        _LOGGER.warning("PalPulse protected recovery paused: %s", saved["last_error"])
+                        raise ValueError(saved["last_error"]) from err
                     saved["rows_committed"] = offset+len(chunk)
+                    saved.pop("last_error", None)
                     await journal_store.async_save(saved)
 
                 final = await check_resume(hass, entry, importer, writer, saved)
