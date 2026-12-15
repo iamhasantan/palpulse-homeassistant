@@ -1,8 +1,8 @@
+# PalPulse for Home Assistant
+
 <p align="center">
   <img src="custom_components/palpulse/brand/icon.png" alt="PalPulse" width="112">
 </p>
-
-<h1 align="center">PalPulse for Home Assistant</h1>
 
 <p align="center">Your Powerpal. Your electricity data. All in Home Assistant.</p>
 
