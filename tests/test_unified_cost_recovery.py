@@ -279,6 +279,79 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.writer._pending, [job])
         self.assertAlmostEqual(self.writer._sum, 17.6)
 
+    async def test_dequeued_import_not_visible_until_later_read(self):
+        preview = await runtime.preview(self.hass, self.entry)
+        real_read = runtime._read
+        real_write = runtime.async_add_external_statistics
+        queued = []
+        submissions = []
+        stale_reads = 0
+
+        def queue_write(hass, metadata, rows):
+            submissions.append(tuple(row["start"] for row in rows))
+            queued.append((hass, metadata, rows))
+
+        async def delayed_read(hass, ids, start, end):
+            nonlocal stale_reads
+            # Model the real Recorder race: queue barrier returns, but one
+            # read still sees the old committed database, including absent rows.
+            result = await real_read(hass, ids, start, end)
+            if queued:
+                stale_reads += 1
+                real_write(*queued.pop(0))
+            return result
+
+        with patch.object(runtime, "async_add_external_statistics", queue_write), \
+             patch.object(runtime, "_read", delayed_read), \
+             patch.object(runtime, "VERIFY_DELAYS", (0, 0, 0)):
+            result = await runtime.apply(
+                self.hass, self.entry, confirm=True, expected_digest=preview["digest"],
+            )
+        self.assertTrue(result["applied"])
+        self.assertEqual(stale_reads, len(submissions))
+        self.assertGreater(stale_reads, 1)
+        submitted_hours = [stamp for batch in submissions for stamp in batch]
+        self.assertEqual(len(submitted_hours), len(set(submitted_hours)))
+        self.assertAlmostEqual(self.writer._sum, 17.6)
+        self.manager._backup.assert_awaited_once()
+
+    async def test_verification_timeout_preserves_plan_and_does_not_resubmit(self):
+        preview = await runtime.preview(self.hass, self.entry)
+        submitted = []
+        with patch.object(runtime, "async_add_external_statistics",
+                          lambda h, m, rows: submitted.append(rows)), \
+             patch.object(runtime, "VERIFY_DELAYS", (0, 0, 0)):
+            with self.assertRaisesRegex(ValueError, "verification timed out.*batch 1"):
+                await runtime.apply(
+                    self.hass, self.entry, confirm=True, expected_digest=preview["digest"],
+                )
+        self.assertEqual(len(submitted), 1)
+        saved = FakeStore.values[f"palpulse_unified_cost_recovery_{MAC}"]
+        self.assertEqual(saved["rows_committed"], 0)
+        self.assertEqual(saved["plan"]["digest"], preview["digest"])
+        self.assertIn("verification timed out", saved["last_error"])
+        self.assertTrue(await runtime.active_recovery(self.hass, MAC))
+        result = await runtime.preview(self.hass, self.entry)
+        self.assertEqual(result["rows_committed"], 0)
+        self.assertEqual(result["planned_rows"], 28)
+
+    async def test_unexpected_readback_fails_closed(self):
+        preview = await runtime.preview(self.hass, self.entry)
+        submitted = []
+        def bad_write(hass, metadata, rows):
+            submitted.append(rows)
+            stamp = int(rows[0]["start"].timestamp())
+            self.costs[stamp]["sum"] = 999.0
+
+        with patch.object(runtime, "async_add_external_statistics", bad_write), \
+             patch.object(runtime, "VERIFY_DELAYS", (0, 0, 0)):
+            with self.assertRaisesRegex(ValueError, "Unexpected Recorder value"):
+                await runtime.apply(
+                    self.hass, self.entry, confirm=True, expected_digest=preview["digest"],
+                )
+        self.assertEqual(len(submitted), 1)
+        self.assertTrue(await runtime.active_recovery(self.hass, MAC))
+
 
 if __name__ == "__main__":
     unittest.main()
