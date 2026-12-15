@@ -1,23 +1,23 @@
 # Installation, updates and recovery
 
-PalPulse is in early preview. Take a full Home Assistant backup **including Recorder/history** before upgrading or using Import, Undo or device-replacement tools. Back up your ESPHome configuration and preserve the ESP32 NVS data before firmware updates.
+Take a full Home Assistant backup **including Recorder/history** before upgrading or using Import, Undo or device-replacement tools. Back up your ESPHome configuration and preserve the ESP32 NVS data before firmware updates.
 
 ## Installing or updating
 
-1. In Home Assistant 2026.11+, open **Settings > Marketplace > Add from link**. Add `https://github.com/iamhasantan/palpulse-homeassistant` if you have not already installed it.
-2. Choose **0.2b1** in **Settings > Updates**. For an existing installation, keep the same integration and update it in place. Restart Home Assistant afterwards.
+1. In Home Assistant Core 2026.11.1 or newer, open **Settings > Marketplace > Add from link**. Add `https://github.com/iamhasantan/palpulse-homeassistant` if you have not already installed it. If you use HACS instead, add the same repository as a custom integration.
+2. Install the latest regular release. For an existing installation, use the available update rather than deleting and re-creating the integration. Restart Home Assistant afterwards.
 3. Open **Settings > Devices & services > PalPulse for Home Assistant**. Add a service using your physical Powerpal BLE MAC address.
 4. Check **PalPulse live history status** for current events and completed hourly data before selecting the new statistics under your Energy dashboard.
 
-Marketplace installs require a matching published GitHub release and manifest version. It can take several hours for an update to appear. The 0.2b1 release is published as a regular GitHub release so existing 0.1.0b15 installations can discover it without enabling the Marketplace pre-release switch. The code itself remains **experimental**.
+Marketplace installs require a matching published GitHub release and manifest version. Updates may not appear immediately. The 1.0.1 release is published in the regular release channel. Keep existing recovery journals, backups and integration settings when upgrading.
 
 ## ESPHome firmware
 
 Use the [matching ESPHome component](https://github.com/iamhasantan/palpulse-esphome) with `history_events: true` and `api.homeassistant_services: true`. The ESPHome device must have **Allow the device to perform Home Assistant actions** enabled. Never run two active BLE bridges against the same meter.
 
-### Optional acknowledged history, 0.2b1 preview
+### Acknowledged history (recommended)
 
-For reliability testing, enable `reliable_history: true` in your Powerpal BLE sensor YAML and `custom_services: true` under your existing `api:` block. Flash the matching 0.2b1 ESPHome firmware.
+Enable `reliable_history: true` in your Powerpal BLE sensor YAML and `custom_services: true` under your existing `api:` block. Use compatible firmware from the companion project.
 
 Home Assistant registers the device's native action, typically named `esphome.<node_name>_palpulse_ack_<meter_hash>`. PalPulse automatically discovers the unique action by calculating the meter-specific hash from the Powerpal MAC. No manual action name is required. Under **PalPulse → Settings**, **Disable automatic history acknowledgements** is unchecked by default; only check it to deliberately opt out. PalPulse also discovers actions that ESPHome registers after startup. If no matching action exists, it warns and continues to look for it. If multiple actions match the same meter, it refuses to guess. You can still use the advanced manual override for a special setup. Do not use reliable history on older firmware that lacks the action.
 
@@ -45,6 +45,6 @@ Use this only for an ESP32 replacement, **not** a new physical meter. Confirm th
 
 Electricity cost calculation uses the tariff configuration active when an hour was queued, where the versioned tariff snapshot is available. A gap in native-minute measurements may leave an unpriced hour, even when the cumulative Powerpal meter proves the kWh. We won't guess time-of-use or capped-free electricity charges. Pending fully observed cost hours are kept for retry after Recorder errors.
 
-Historic missing energy or cost hours are **not automatically repaired** by an upgrade. Check the underlying Recorder data and make a separate backup before attempting any correction.
+An upgrade does not guarantee that historical gaps are fixed. Routine retries and small independently verified cost gaps may recover automatically. For an interrupted or larger historical monetary repair, open **PalPulse > Hourly history > Self-heal missing electricity costs**, assess the evidence and resume or approve the protected repair. Do not remove the saved journal. If assessment refuses to continue, preserve the backup and report the reason. See the [billing-day guide](day-cost-recalculation.md) for a complete-day preview.
 
 [Open an issue](https://github.com/iamhasantan/palpulse-homeassistant/issues) with your integration version, Home Assistant version, ESPHome firmware commit, anonymised status attributes and relevant logs. Never share pairing codes, cloud credentials or backup files publicly.

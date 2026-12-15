@@ -35,14 +35,14 @@ jobs:
           python -m json.tool custom_components/palpulse/manifest.json >/dev/null
           python -m json.tool hacs.json >/dev/null
           python -m unittest discover -s tests -v
-      - name: Read and validate beta version
+      - name: Read and validate release version
         id: version
         shell: bash
         run: |
           set -euo pipefail
           version="$(python -c 'import json; print(json.load(open("custom_components/palpulse/manifest.json"))["version"])')"
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?b[0-9]+$ ]]; then
-            echo "::error::Expected a preview version such as 0.2b1 in the integration manifest"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Expected a regular MAJOR.MINOR.PATCH version in the integration manifest"
             exit 1
           fi
           echo "tag=$version" >> "$GITHUB_OUTPUT"
@@ -68,10 +68,10 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
-          title="PalPulse for Home Assistant $TAG (experimental preview)"
+          title="PalPulse for Home Assistant $TAG"
           notes="$RUNNER_TEMP/palpulse-release-notes.md"
           # HACS/Marketplace detects normal GitHub releases by version tag.
-          # Keep the bN beta version, but publish it in the regular channel.
+          # Regular releases are published in the default update channel.
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Refreshing release notes for $TAG (preserving existing tag)"
             gh release edit "$TAG" \
@@ -97,3 +97,25 @@ jobs:
             echo "::error::Release notes did not publish correctly"
             exit 1
           fi
+
+      - name: Retire superseded development releases (1.0.1 only)
+        if: steps.version.outputs.tag == '1.0.1'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          test "$latest" = "1.0.1"
+          # Delete only the existing development release objects requested
+          # for this launch. Keep Git tags/commits for traceability.
+          for old in 1.0.1b5 1.0.1b6 1.0.1b7; do
+            if gh release view "$old" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh release delete "$old" --repo "$GITHUB_REPOSITORY" --yes
+            fi
+          done
+          remaining="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')"
+          test "$remaining" = "1.0.1" || {
+            echo "::error::Unexpected remaining release objects: $remaining"
+            exit 1
+          }

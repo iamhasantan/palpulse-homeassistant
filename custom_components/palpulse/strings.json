@@ -322,7 +322,7 @@
       },
       "advanced": {
         "title": "Advanced settings",
-        "description": "Connection checks, experimental history delivery and hardware recovery. These are normally only needed when troubleshooting or changing hardware.",
+        "description": "Connection checks, reliable history delivery and hardware recovery. These are normally only needed when troubleshooting or changing hardware.",
         "menu_options": {
           "connection_check": "Check connection",
           "history_transport": "History delivery",
