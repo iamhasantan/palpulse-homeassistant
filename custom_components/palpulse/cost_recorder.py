@@ -72,6 +72,7 @@ class PalPulseCostRecorder:
         self._free_uncertain_dates: set[str] = set()
         self._error: str | None = None
         self._pending: list[dict] = []
+        self._recovery_activity: list[dict] = []
         self._tariff_profiles: list[dict] = []
         self._transition_hours: set[int] = set()
         self._unpriced_hours: set[int] = set()
@@ -113,6 +114,7 @@ class PalPulseCostRecorder:
             "unpriced_hours": sorted(self._unpriced_hours),
             "last_retry_utc": self._last_retry_utc,
             "recovery_attempts": self._retry_count,
+            "recovery_activity": [dict(item) for item in self._recovery_activity],
             "energy_dashboard_cost_link": self._energy_cost_link,
             "energy_dashboard_cost_guidance": self._energy_cost_guidance,
             "energy_to_cost_lag_hours": lag_hours,
@@ -138,6 +140,7 @@ class PalPulseCostRecorder:
             "unpriced_hours": sorted(self._unpriced_hours),
             "last_retry_utc": self._last_retry_utc,
             "recovery_attempts": self._retry_count,
+            "recovery_activity": [dict(item) for item in self._recovery_activity],
             "recorder_conflict": self._recorder_conflict,
             "reconciled_cost_hours": self._reconciled_cost_hours,
             "last_reconciled_utc_hour": self._last_reconciled_utc_hour,
@@ -160,6 +163,7 @@ class PalPulseCostRecorder:
         self._unpriced_hours = set(int(ts) for ts in data.get("unpriced_hours", []))
         self._last_retry_utc = data.get("last_retry_utc")
         self._retry_count = int(data.get("recovery_attempts", 0))
+        self._recovery_activity = [dict(item) for item in data.get("recovery_activity", [])][-50:]
         self._recorder_conflict = data.get("recorder_conflict")
         self._reconciled_cost_hours = int(data.get("reconciled_cost_hours", 0))
         self._last_reconciled_utc_hour = data.get("last_reconciled_utc_hour")
@@ -654,6 +658,25 @@ class PalPulseCostRecorder:
             item["start"],
         )
 
+    def _record_recovery_attempt(self, start: int, outcome: str, error: str | None = None) -> None:
+        """Keep a bounded, durable per-hour record of actual failed/retried jobs."""
+        now = int(time.time())
+        item = next((row for row in reversed(self._recovery_activity)
+                     if row["hour"] == start and row["outcome"] == "retrying"), None)
+        if item is None:
+            if outcome != "retrying":
+                return
+            item = {"hour": start, "first_failure_utc": now, "attempts": 0}
+            self._recovery_activity.append(item)
+        item["attempts"] += 1
+        item["last_attempt_utc"] = now
+        item["outcome"] = outcome
+        if error is not None:
+            item["last_error"] = error[:300]
+        if outcome != "retrying":
+            item["finished_utc"] = now
+        self._recovery_activity = self._recovery_activity[-50:]
+
     async def _drain_pending(self) -> None:
         from .unified_cost_recovery import active_recovery
         if await active_recovery(self.hass, self.mac):
@@ -678,10 +701,12 @@ class PalPulseCostRecorder:
                     hour, records, cal,
                     options=item["options"], time_zone=item["timezone"],
                 )
+                self._record_recovery_attempt(int(item["start"]), "recovered")
                 self._pending.remove(item)
                 self._error = None
                 await self._store.async_save(self._snapshot())
             except UnpriceableHour as err:
+                self._record_recovery_attempt(int(item["start"]), "unpriceable", str(err))
                 self._pending.remove(item)
                 self._unpriced_hours.add(int(item["start"]))
                 self._error = str(err)
@@ -690,6 +715,7 @@ class PalPulseCostRecorder:
                 continue
             except Exception as err:
                 self._error = f"{type(err).__name__}: {err}"
+                self._record_recovery_attempt(int(item["start"]), "retrying", self._error)
                 await self._store.async_save(self._snapshot())
                 _LOGGER.exception(
                     "PalPulse cost hour %s remains queued for meter %s",
@@ -840,8 +866,15 @@ class PalPulseCostRecorder:
                 get_instance(self.hass).async_block_till_done(), timeout=180
             )
             saved = await self._read(start, start + 3600)
-            if len(saved) != 1 or abs(float(saved[0]["sum"]) - next_sum) > 1e-5:
-                raise ValueError("Recorder did not confirm the cost write")
+            if not saved:
+                raise ValueError("Recorder did not confirm the cost write: target hour not visible")
+            if len(saved) != 1 or int(saved[0]["start"]) != start:
+                raise ValueError("Recorder did not confirm the cost write: unexpected hour or duplicate rows")
+            observed = saved[0].get("sum")
+            if observed is None or not math.isfinite(float(observed)) or abs(float(observed) - next_sum) > 1e-5:
+                raise ValueError(
+                    f"Recorder did not confirm the cost write: expected sum {next_sum}, observed {observed}"
+                )
         self._last_hour = start
         self._sum = next_sum
         self._free_uncertain_dates = {
