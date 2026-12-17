@@ -39,6 +39,10 @@ from .pricing import (
 
 _LOGGER = logging.getLogger(__name__)
 
+# Same bounded read-back schedule as protected historical cost recovery.
+# A Recorder queue barrier is not proof that a dequeued task has committed.
+LIVE_COST_VERIFY_DELAYS = (0, .1, .25, .5, 1, 2, 4) + (5,) * 10
+
 _TARIFF_FIELDS = frozenset({
     CONF_PRICING_MODE, CONF_FLAT_CENTS, CONF_PEAK_CENTS,
     CONF_SHOULDER_CENTS, CONF_OFFPEAK_CENTS, CONF_SUPPLY_CENTS,
@@ -723,6 +727,33 @@ class PalPulseCostRecorder:
                 )
                 return
 
+    @staticmethod
+    def _verify_cost_row(rows: list[dict], start: int, expected: float) -> None:
+        if len(rows) != 1 or rows[0].get("start") != start:
+            raise ValueError("Recorder did not confirm the cost write: unexpected hour or duplicate rows")
+        for field in ("sum", "state"):
+            observed = rows[0].get(field)
+            try:
+                matches = math.isfinite(float(observed)) and abs(float(observed) - expected) <= 1e-5
+            except (TypeError, ValueError, OverflowError):
+                matches = False
+            if not matches:
+                raise ValueError(
+                    f"Recorder did not confirm the cost write: expected {field} {expected}, observed {observed}"
+                )
+
+    async def _wait_for_cost_write(self, start: int, expected: float) -> None:
+        """Allow delayed visibility without resubmitting or advancing the cursor."""
+        for delay in LIVE_COST_VERIFY_DELAYS:
+            if delay:
+                await asyncio.sleep(delay)
+            saved = await self._read(start, start + 3600)
+            if saved:
+                # Unexpected values are conflicts, not a reason to keep polling.
+                self._verify_cost_row(saved, start, expected)
+                return
+        raise ValueError("Recorder did not confirm the cost write: target hour not visible after bounded read-back retries")
+
     async def _write_hour(
         self, hour, records: dict, calibration: float, *,
         options=None, time_zone: str | None = None,
@@ -832,12 +863,12 @@ class PalPulseCostRecorder:
         # A pre-existing target row MUST agree, never silently overwrite.
         present = await self._read(start, start + 3600)
         if present:
-            if len(present) != 1 or int(present[0]["start"]) != start or (
-                abs(float(present[0]["sum"]) - next_sum) > 1e-5
-            ):
+            try:
+                self._verify_cost_row(present, start, next_sum)
+            except ValueError as err:
                 raise ValueError(
-                    "Existing cost statistic differs from journal; refusing overwrite"
-                )
+                    f"Existing cost statistic differs from journal; refusing overwrite: {err}"
+                ) from err
         else:
             rows = []
             if self._last_hour is None:
@@ -865,16 +896,7 @@ class PalPulseCostRecorder:
             await asyncio.wait_for(
                 get_instance(self.hass).async_block_till_done(), timeout=180
             )
-            saved = await self._read(start, start + 3600)
-            if not saved:
-                raise ValueError("Recorder did not confirm the cost write: target hour not visible")
-            if len(saved) != 1 or int(saved[0]["start"]) != start:
-                raise ValueError("Recorder did not confirm the cost write: unexpected hour or duplicate rows")
-            observed = saved[0].get("sum")
-            if observed is None or not math.isfinite(float(observed)) or abs(float(observed) - next_sum) > 1e-5:
-                raise ValueError(
-                    f"Recorder did not confirm the cost write: expected sum {next_sum}, observed {observed}"
-                )
+            await self._wait_for_cost_write(start, next_sum)
         self._last_hour = start
         self._sum = next_sum
         self._free_uncertain_dates = {

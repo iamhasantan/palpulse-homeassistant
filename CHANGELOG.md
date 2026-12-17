@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.0.2b2
+
+### What's Changed
+
+Includes all 1.0.2b1 dashboard and recovery improvements. The live hourly cost writer now waits for Recorder's committed statistic to become visible, using the same bounded read-back schedule as historical recovery (up to 57.85 seconds of scheduled waits after the queue barrier).
+
+- Submit the cost write only once per attempt, then retry reads instead of writes while the row is absent.
+- Confirm the exact hour, cumulative sum and state before advancing the durable cost cursor. Unexpected values stop verification immediately; no conflicting row is overwritten.
+- Preserve the pending journal and existing automatic retry if confirmation times out. Ordinary delayed commits that confirm within the wait are not recorded as failures.
+- Add regression coverage for delayed visibility, conflicting values, invalid rows and restart recovery after timeout.
+
+Home Assistant Core 2026.11.1 or newer is required. Update in place through HACS and restart Home Assistant. No firmware, tariff or historical data changes are required; the previous beta's recovery activity remains available. This is an optional beta, not a stable release.
+
 ## 1.0.2b1
 
 ### What's Changed

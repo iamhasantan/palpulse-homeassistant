@@ -150,7 +150,10 @@ class CostRetryTests(unittest.IsolatedAsyncioTestCase):
     async def test_unconfirmed_cost_write_is_logged_and_recovers_after_restart(self):
         hour, samples = build_hour(BASE, 40000)
         # Recorder accepts the request but the target is not visible yet.
-        with patch.object(mod, "async_add_external_statistics", lambda *args: None):
+        with (
+            patch.object(mod, "async_add_external_statistics", lambda *args: None),
+            patch.object(mod, "LIVE_COST_VERIFY_DELAYS", (0, 0, 0)),
+        ):
             await self.recorder.async_import_verified_hour(hour, samples, base.CAL)
         self.assertEqual(self.recorder.status["pending_cost_hours"], 1)
         self.assertIsNone(self.recorder.status["last_costed_hour"])
@@ -171,6 +174,76 @@ class CostRetryTests(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(self.rows[BASE]["sum"], .0375)
         await restarted.async_recover_pending()
         self.assertEqual(restarted.status["recovery_activity"], [recovered])
+
+    async def test_delayed_cost_visibility_confirms_single_submission(self):
+        hour, samples = build_hour(BASE, 40000)
+        queued = []
+        original_write = mod.async_add_external_statistics
+        original_read = self.recorder._read
+        reads = 0
+
+        async def delayed_read(start, end, **kwargs):
+            nonlocal reads
+            if queued and start == BASE:
+                reads += 1
+                self.assertIsNone(self.recorder.status["last_costed_hour"])
+                if reads == 3:
+                    original_write(*queued[0])
+            return await original_read(start, end, **kwargs)
+
+        with (
+            patch.object(mod, "async_add_external_statistics", side_effect=lambda *args: queued.append(args)) as submit,
+            patch.object(self.recorder, "_read", side_effect=delayed_read),
+            patch.object(mod, "LIVE_COST_VERIFY_DELAYS", (0, 0, 0, 0)),
+        ):
+            await self.recorder.async_import_verified_hour(hour, samples, base.CAL)
+            submit.assert_called_once()
+        self.assertEqual(reads, 3)
+        self.assertEqual(self.recorder.status["last_costed_hour"], BASE)
+        self.assertEqual(self.recorder.status["pending_cost_hours"], 0)
+        self.assertEqual(self.recorder.status["recovery_activity"], [])
+        self.assertAlmostEqual(self.rows[BASE]["sum"], .0375)
+
+    async def test_delayed_conflicting_cost_stops_without_resubmission(self):
+        hour, samples = build_hour(BASE, 40000)
+        queued = []
+        original_read = self.recorder._read
+        reads = 0
+
+        async def conflict_read(start, end, **kwargs):
+            nonlocal reads
+            if queued and start == BASE:
+                reads += 1
+                if reads == 2:
+                    self.rows[BASE] = {"start": BASE, "sum": .0375, "state": 99.0}
+            return await original_read(start, end, **kwargs)
+
+        with (
+            patch.object(mod, "async_add_external_statistics", side_effect=lambda *args: queued.append(args)) as submit,
+            patch.object(self.recorder, "_read", side_effect=conflict_read),
+            patch.object(mod, "LIVE_COST_VERIFY_DELAYS", (0, 0, 0, 0)),
+        ):
+            await self.recorder.async_import_verified_hour(hour, samples, base.CAL)
+            self.assertEqual(reads, 2)
+            self.assertEqual(self.recorder.status["pending_cost_hours"], 1)
+            self.assertIsNone(self.recorder.status["last_costed_hour"])
+            self.assertIn("expected state", self.recorder.status["last_error"])
+            await self.recorder.async_recover_pending()
+            submit.assert_called_once()
+        self.assertEqual(self.rows[BASE]["state"], 99.0)
+        self.assertEqual(self.recorder.status["pending_cost_hours"], 1)
+
+    def test_cost_confirmation_rejects_wrong_hour_duplicate_and_nonfinite(self):
+        validate = mod.PalPulseCostRecorder._verify_cost_row
+        row = {"start": BASE, "sum": .0375, "state": .0375}
+        for invalid in (
+            [dict(row, start=BASE + 3600)],
+            [row, row],
+            [dict(row, sum=float("nan"))],
+            [dict(row, state=None)],
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                validate(invalid, BASE, .0375)
 
     async def test_sparse_hour_prices_exact_uniform_paid_usage(self):
         hour, samples = build_hour(BASE, 40000)

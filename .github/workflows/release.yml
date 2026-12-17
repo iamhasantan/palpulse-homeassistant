@@ -44,8 +44,8 @@ jobs:
           set -euo pipefail
           version="$(python -c 'import json; print(json.load(open("custom_components/palpulse/manifest.json"))["version"])')"
           if [[ "$GITHUB_REF" == "refs/heads/fix/ble-pairing-auth" ]]; then
-            if [[ "$version" != "1.0.2b1" ]]; then
-              echo "::error::This trial branch may only publish 1.0.2b1"
+            if [[ "$version" != "1.0.2b2" ]]; then
+              echo "::error::This trial branch may only publish 1.0.2b2"
               exit 1
             fi
             echo "prerelease=true" >> "$GITHUB_OUTPUT"
