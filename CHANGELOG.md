@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.0.2b1
+
+### What's Changed
+
+- The Overview now uses the recent settled Recorder audit to report current meter health. Exact counter recoveries remain visible as lifetime totals, rather than leaving a healthy meter marked as having gaps.
+- Cost status distinguishes ongoing retries, current costs, missing mature hours and Recorder conflicts.
+- A persistent per-meter cost recovery activity log keeps the last 50 incidents, including first failure, attempt count, error and resolution time.
+- Recorder confirmation errors now distinguish missing target rows, unexpected rows and mismatched cumulative costs. The existing five-minute retry, durable checkpoint and no-overwrite safeguards remain in place.
+
+### Testing this beta
+
+This is an optional HACS pre-release for testing the dashboard and cost recovery improvements alongside the separate ESPHome BLE authentication trial. Home Assistant Core 2026.11.1 or newer is required. No ESPHome update is required for these Home Assistant changes.
+
+Back up Home Assistant including Recorder, update the existing integration, restart Home Assistant and refresh the browser. Existing meter settings, statistics and recovery journals are retained. The activity log starts with new incidents; it does not reconstruct earlier failures.
+
 ## 1.0.1
 
 Released 15 December 2026.
