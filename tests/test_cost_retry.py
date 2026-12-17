@@ -147,6 +147,31 @@ class CostRetryTests(unittest.IsolatedAsyncioTestCase):
             self.rows[start]["sum"], 600 / base.CAL * 0.16412,
         )
 
+    async def test_unconfirmed_cost_write_is_logged_and_recovers_after_restart(self):
+        hour, samples = build_hour(BASE, 40000)
+        # Recorder accepts the request but the target is not visible yet.
+        with patch.object(mod, "async_add_external_statistics", lambda *args: None):
+            await self.recorder.async_import_verified_hour(hour, samples, base.CAL)
+        self.assertEqual(self.recorder.status["pending_cost_hours"], 1)
+        self.assertIsNone(self.recorder.status["last_costed_hour"])
+        self.assertIn("target hour not visible", self.recorder.status["last_error"])
+        activity = self.recorder.status["recovery_activity"]
+        self.assertEqual(activity[0]["outcome"], "retrying")
+        self.assertEqual(activity[0]["attempts"], 1)
+        restarted = mod.PalPulseCostRecorder(self.hass, self.entry, MAC)
+        await restarted.async_load()
+        self.assertEqual(restarted.status["recovery_activity"], activity)
+        await restarted.async_recover_pending()
+        self.assertEqual(restarted.status["pending_cost_hours"], 0)
+        self.assertIsNone(restarted.status["last_error"])
+        recovered = restarted.status["recovery_activity"][0]
+        self.assertEqual(recovered["outcome"], "recovered")
+        self.assertEqual(recovered["attempts"], 2)
+        self.assertIn("finished_utc", recovered)
+        self.assertAlmostEqual(self.rows[BASE]["sum"], .0375)
+        await restarted.async_recover_pending()
+        self.assertEqual(restarted.status["recovery_activity"], [recovered])
+
     async def test_sparse_hour_prices_exact_uniform_paid_usage(self):
         hour, samples = build_hour(BASE, 40000)
         for minute in range(1, 59):
