@@ -436,7 +436,7 @@ class PalPulseImporter:
             status = "No Events"
         elif self._blocked_hour is not None:
             status = "Waiting For Complete Hour"
-        elif self._gap_count or self._sparse_recovered_count:
+        elif self._gap_count:
             status = "Active With Gaps"
         elif self._last_hour is None:
             status = "Collecting"
