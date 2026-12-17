@@ -2,7 +2,7 @@ name: Publish for HACS
 
 on:
   push:
-    branches: [main]
+    branches: [main, fix/ble-pairing-auth]
     paths:
       - custom_components/palpulse/manifest.json
       - CHANGELOG.md
@@ -19,7 +19,7 @@ concurrency:
 jobs:
   publish:
     name: Validate and publish HACS release
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/ble-pairing-auth'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -35,14 +35,24 @@ jobs:
           python -m json.tool custom_components/palpulse/manifest.json >/dev/null
           python -m json.tool hacs.json >/dev/null
           python -m unittest discover -s tests -v
+          node --check custom_components/palpulse/frontend/palpulse-panel.js
+          node tests/test_sidebar_clicks.cjs
       - name: Read and validate release version
         id: version
         shell: bash
         run: |
           set -euo pipefail
           version="$(python -c 'import json; print(json.load(open("custom_components/palpulse/manifest.json"))["version"])')"
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Expected a regular MAJOR.MINOR.PATCH version in the integration manifest"
+          if [[ "$GITHUB_REF" == "refs/heads/fix/ble-pairing-auth" ]]; then
+            if [[ "$version" != "1.0.2b2" ]]; then
+              echo "::error::This trial branch may only publish 1.0.2b2"
+              exit 1
+            fi
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Main may publish only regular MAJOR.MINOR.PATCH versions"
             exit 1
           fi
           echo "tag=$version" >> "$GITHUB_OUTPUT"
@@ -66,12 +76,25 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
         run: |
           set -euo pipefail
           title="PalPulse for Home Assistant $TAG"
           notes="$RUNNER_TEMP/palpulse-release-notes.md"
-          # HACS/Marketplace detects normal GitHub releases by version tag.
-          # Regular releases are published in the default update channel.
+          # Keep the trial out of the regular update channel.
+          if [[ "$PRERELEASE" == "true" ]]; then
+            if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              echo "::error::Beta already published; declare a new beta rather than moving its tag"
+              exit 1
+            fi
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" --title "$title" --notes-file "$notes" \
+              --prerelease --latest=false
+            test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease --jq .isPrerelease)" = "true"
+            test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "1.0.1"
+            exit 0
+          fi
+          # Regular releases remain in the default update channel.
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Refreshing release notes for $TAG (preserving existing tag)"
             gh release edit "$TAG" \

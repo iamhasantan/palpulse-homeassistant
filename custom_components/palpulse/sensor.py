@@ -283,7 +283,8 @@ class CostImportStatusSensor(SensorEntity):
 
     @property
     def extra_state_attributes(self):
-        return self._recorder.status
+        return {key: value for key, value in self._recorder.status.items()
+                if key != "recovery_activity"}
 
 
 class CostMigrationStatusSensor(MigrationSensor):

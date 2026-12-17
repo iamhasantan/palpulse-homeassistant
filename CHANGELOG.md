@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.0.2b2
+
+### What's Changed
+
+Includes all 1.0.2b1 dashboard and recovery improvements. The live hourly cost writer now waits for Recorder's committed statistic to become visible, using the same bounded read-back schedule as historical recovery (up to 57.85 seconds of scheduled waits after the queue barrier).
+
+- Submit the cost write only once per attempt, then retry reads instead of writes while the row is absent.
+- Confirm the exact hour, cumulative sum and state before advancing the durable cost cursor. Unexpected values stop verification immediately; no conflicting row is overwritten.
+- Preserve the pending journal and existing automatic retry if confirmation times out. Ordinary delayed commits that confirm within the wait are not recorded as failures.
+- Add regression coverage for delayed visibility, conflicting values, invalid rows and restart recovery after timeout.
+
+Home Assistant Core 2026.11.1 or newer is required. Update in place through HACS and restart Home Assistant. No firmware, tariff or historical data changes are required; the previous beta's recovery activity remains available. This is an optional beta, not a stable release.
+
+## 1.0.2b1
+
+### What's Changed
+
+- The Overview now uses the recent settled Recorder audit to report current meter health. Exact counter recoveries remain visible as lifetime totals, rather than leaving a healthy meter marked as having gaps.
+- Cost status distinguishes ongoing retries, current costs, missing mature hours and Recorder conflicts.
+- A persistent per-meter cost recovery activity log keeps the last 50 incidents, including first failure, attempt count, error and resolution time.
+- Recorder confirmation errors now distinguish missing target rows, unexpected rows and mismatched cumulative costs. The existing five-minute retry, durable checkpoint and no-overwrite safeguards remain in place.
+
+### Testing this beta
+
+This is an optional HACS pre-release for testing the dashboard and cost recovery improvements alongside the separate ESPHome BLE authentication trial. Home Assistant Core 2026.11.1 or newer is required. No ESPHome update is required for these Home Assistant changes.
+
+Back up Home Assistant including Recorder, update the existing integration, restart Home Assistant and refresh the browser. Existing meter settings, statistics and recovery journals are retained. The activity log starts with new incidents; it does not reconstruct earlier failures.
+
 ## 1.0.1
 
 Released 15 December 2026.
