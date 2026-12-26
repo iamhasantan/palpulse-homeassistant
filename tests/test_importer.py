@@ -314,6 +314,26 @@ class ImporterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.importer.health["skipped_hours"], 1)
         self.assertEqual(self.importer.health["last_gap_utc_hour"], BASE + 3600)
 
+    async def test_late_gap_records_and_range_evidence_survive_restart(self):
+        await self.feed_hour(BASE, 40000)
+        await self.feed_hour(BASE + 3600, 40600, skip=59)
+        await self.feed_hour(BASE + 7200, 41200)
+        missing = BASE + 3600 + 59 * 60
+        cursor = self.importer._last_timestamp
+        with patch.object(palpulse.time, "time", return_value=BASE + 4 * 3600):
+            await self.importer.async_receive(record_event(missing, 10, 41200))
+            batch = {"meter": MAC, "historical_only": "true",
+                     "timestamp": str(BASE + 3600), "pulses_csv": "10,10",
+                     "pulses_per_kwh": str(CAL)}
+            await self.importer.async_receive(batch)
+            await self.importer.async_receive(batch)
+        restored = palpulse.PalPulseImporter(self.hass, MAC)
+        await restored.async_load()
+        self.assertEqual(len(restored._historical_pulses), 60)
+        self.assertEqual(restored._historical_pulses[missing], 10)
+        self.assertEqual(restored._last_timestamp, cursor)
+        self.assertEqual(len(RECORDER_IMPORTS), 2)
+
     async def test_sparse_interior_minute_recovers_exact_energy(self):
         costed_hours = []
 

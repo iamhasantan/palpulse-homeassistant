@@ -38,6 +38,7 @@ from .history import (
     counter_verified_sparse_hour,
     counter_verified_from_previous,
     parse_event,
+    parse_historical_batch,
     normalize_mac,
 )
 
@@ -313,6 +314,9 @@ class PalPulseImporter:
         self._store = Store(hass, STORAGE_VERSION, f"{DOMAIN}_{mac}")
         self._lock = asyncio.Lock()
         self._records: dict[int, Record] = {}
+        self._historical_pulses: dict[int, int] = {}
+        self._historical_conflicts: set[int] = set()
+        self._last_range_request = None
         self._calibration: float | None = None
         self._baseline_pulses: int | None = None
         self._last_hour: int | None = None
@@ -358,6 +362,8 @@ class PalPulseImporter:
             "ack_total": self._ack_total,
             "device_rebase_deadline": self._device_rebase_deadline,
             "device_rebase_count": self._device_rebase_count,
+            "historical_pulses": {str(ts): value for ts, value in self._historical_pulses.items()},
+            "historical_conflicts": sorted(self._historical_conflicts),
             "records": {
                 str(t): [r.pulses, r.total_pulses]
                 for t, r in self._records.items()
@@ -397,6 +403,13 @@ class PalPulseImporter:
         self._ack_total = state.get("ack_total")
         self._device_rebase_deadline = state.get("device_rebase_deadline")
         self._device_rebase_count = int(state.get("device_rebase_count", 0))
+        try:
+            self._historical_pulses = {int(ts): int(value) for ts, value in state.get("historical_pulses", {}).items()}
+            self._historical_conflicts = {int(hour) for hour in state.get("historical_conflicts", [])}
+        except (TypeError, ValueError, AttributeError):
+            self._historical_pulses = {}
+            self._historical_conflicts = set()
+            _LOGGER.warning("Invalid saved historical evidence; native replay must rebuild it")
         if self._last_hour is not None and (
             self._accounted_pulses is None or self._accounted_pulses < 0
         ):
@@ -488,6 +501,47 @@ class PalPulseImporter:
 
     async def _periodic_retry(self, _now) -> None:
         await self.async_recover_pending()
+        try:
+            await self._request_historical_range()
+        except Exception:
+            _LOGGER.exception("PalPulse historical evidence request failed")
+
+    async def _request_historical_range(self) -> None:
+        """Periodically request read-only native evidence for settled gaps."""
+        from .checkpoint import replay_eligible, derive_replay_service
+        from .gap_repair_runtime import _read_energy
+        from .historical_gap import next_native_range
+
+        if self._halted or self._last_timestamp is None:
+            return
+        now = int(time.time())
+        if self._last_range_request is not None and now - self._last_range_request < 900:
+            return
+        data = getattr(self.hass, "data", {})
+        entry_id = next((key for key, value in data.get(DOMAIN, {}).items() if value is self), None)
+        checkpoint = data.get(f"{DOMAIN}_checkpoint", {}).get(entry_id)
+        if not checkpoint or not replay_eligible(checkpoint, now)[0]:
+            return
+        if checkpoint["ack_timestamp"] < checkpoint["checkpoint_timestamp"]:
+            return  # Live delivery always has priority.
+        action = derive_replay_service(str(self._resolved_ack()[0] or ""))
+        if not action:
+            return
+        domain, service = action.replace("_palpulse_replay_", "_palpulse_range_").split(".", 1)
+        if not self.hass.services.has_service(domain, service):
+            return  # Compatible with older firmware.
+        rows = await _read_energy(self.hass, self.statistic_id)
+        async with self._lock:
+            requested = next_native_range(
+                rows, self._historical_pulses, self._historical_conflicts,
+                checkpoint["buffer_oldest"], min(checkpoint["buffer_newest"], self._last_timestamp),
+            )
+            if not requested or requested[1] > checkpoint["ack_timestamp"]:
+                return
+            self._last_range_request = now
+        await self.hass.services.async_call(
+            domain, service, {"start": requested[0], "end": requested[1]}, blocking=True,
+        )
 
     async def async_recover_pending(self) -> None:
         if self._halted or not self._records:
@@ -565,8 +619,38 @@ class PalPulseImporter:
             self._ack_error = f"{type(err).__name__}: {err}"
             _LOGGER.warning("PalPulse ESPHome ACK failed: %s", self._ack_error)
 
+    def _remember_historical(self, stamp: int, pulses: int) -> None:
+        previous = self._historical_pulses.get(stamp)
+        if previous is not None and previous != pulses:
+            self._historical_conflicts.add(stamp // HOUR_SECONDS * HOUR_SECONDS)
+            _LOGGER.error("Conflicting native historical pulse evidence at UTC %s", stamp)
+            return
+        self._historical_pulses[stamp] = pulses
+
+    async def _receive_historical_batch(self, data: dict, now: int) -> None:
+        parsed = parse_historical_batch(data, self.mac, now)
+        if parsed is None:
+            return
+        calibration, samples = parsed
+        async with self._lock:
+            if calibration != self._calibration or self._last_timestamp is None:
+                return
+            if samples[-1][0] > self._last_timestamp:
+                return
+            for stamp, pulses in samples:
+                existing = self._records.get(stamp)
+                if existing is not None:
+                    self._remember_historical(stamp, existing.pulses)
+                self._remember_historical(stamp, pulses)
+            self._prune(now)
+            await self._store.async_save(self._snapshot())
+            self._notify_health()
+
     async def async_receive(self, data: dict) -> None:
         now = int(time.time())
+        if data.get("historical_only") == "true":
+            await self._receive_historical_batch(data, now)
+            return  # Never alter or acknowledge the live firmware cursor.
         record = parse_event(data, self.mac, now)
         if record is None:
             return
@@ -601,8 +685,13 @@ class PalPulseImporter:
                 return
             if (self._last_timestamp is not None and
                     record.timestamp <= self._last_timestamp):
+                hour = record.timestamp // HOUR_SECONDS * HOUR_SECONDS
+                if not await self._recorder_hour(hour):
+                    self._remember_historical(record.timestamp, record.pulses)
+                    self._prune(now)
+                    await self._store.async_save(self._snapshot())
                 await self._ack_received(record)
-                return  # Already imported, including duplicate replay after restart.
+                return  # Historical evidence is retained separately from live imports.
             self._records[record.timestamp] = record
             try:
                 await self._drain(now)
@@ -936,6 +1025,9 @@ class PalPulseImporter:
                     hour.hour_start, hour.missing_minutes,
                 )
             if skipped:
+                for stamp, record in self._records.items():
+                    if start <= stamp < hour.hour_start:
+                        self._remember_historical(stamp, record.pulses)
                 self._gap_count += skipped
                 self._last_gap_hour = start
                 self._status_message = (
@@ -991,6 +1083,8 @@ class PalPulseImporter:
 
     def _prune(self, now: int) -> None:
         cutoff = now - MAX_BACKFILL_AGE
+        self._historical_pulses = {stamp: value for stamp, value in self._historical_pulses.items() if stamp >= cutoff}
+        self._historical_conflicts = {hour for hour in self._historical_conflicts if hour + HOUR_SECONDS > cutoff}
         if self._last_hour is not None:
             cutoff = max(cutoff, self._last_hour * 1 - HOUR_SECONDS)
         for stamp in list(self._records):

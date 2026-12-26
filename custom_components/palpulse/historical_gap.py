@@ -137,3 +137,100 @@ def plan_recoverable_gaps(
             adjusted_following_sum=round(next_sum + missing, 9),
         ))
     return plans
+
+
+def native_hour_pulses(pulses: Mapping[int, int], start: int) -> tuple[int, int] | None:
+    """A full original native hour, with a single timestamp phase."""
+    samples = sorted((ts, value) for ts, value in pulses.items() if start <= ts < start + HOUR_SECONDS)
+    if len(samples) != 60:
+        return None
+    phase = samples[0][0] % 60
+    if any(ts != start + phase + i * 60 or not isinstance(value, int) or not 0 <= value <= 65535
+           for i, (ts, value) in enumerate(samples)):
+        return None
+    return phase, sum(value for _, value in samples)
+
+
+def plan_with_native_evidence(raw_rows, pulses, calibration, conflicts=()) -> list[GapRepairPlan]:
+    """Prove whole gap blocks, then offer their newest hour first.
+
+    Restoring backwards lets the existing one-hour backup journal shift later
+    sums exactly once per hour. A block is eligible only if original native
+    pulses agree with both surrounding Recorder counters. A firmware counter
+    that itself omitted pulses requires a separate reviewed reconciliation.
+    """
+    rows = sorted(raw_rows, key=lambda item: int(item["start"]))
+    if len({int(row["start"]) for row in rows}) != len(rows):
+        return []
+    conflicts = set(conflicts)
+    ordinary = {p.gap_start: p for p in plan_recoverable_gaps(rows)}
+    result = []
+    for i, (prior, following) in enumerate(zip(rows, rows[1:])):
+        start, finish = int(prior["start"]), int(following["start"])
+        if finish - start <= HOUR_SECONDS or (finish - start) % HOUR_SECONDS:
+            continue
+        hours = list(range(start + HOUR_SECONDS, finish, HOUR_SECONDS))
+        if any(hour in conflicts for hour in hours):
+            continue
+        values = [native_hour_pulses(pulses, hour) for hour in hours]
+        if not all(value is not None for value in values):
+            # Legacy isolated-gap inference remains available only where
+            # there is no complete native evidence contradicting it.
+            if len(hours) == 1 and hours[0] in ordinary:
+                result.append(ordinary[hours[0]])
+            continue
+        if calibration is None or not math.isfinite(calibration) or calibration <= 0:
+            continue
+        if len({value[0] for value in values}) != 1 or i == 0 or i + 2 >= len(rows):
+            continue
+        if int(rows[i - 1]["start"]) != start - HOUR_SECONDS or int(rows[i + 2]["start"]) != finish + HOUR_SECONDS:
+            continue
+        try:
+            prev_state, prev_sum = float(prior["state"]), float(prior["sum"])
+            next_state, next_sum = float(following["state"]), float(following["sum"])
+            imported_next = next_sum - prev_sum
+            amounts = [value[1] / calibration for value in values]
+            # Verify ordinary counter movement on both sides of the block.
+            neighbors = [(rows[i - 1], prior), (following, rows[i + 2])]
+            if any(not math.isclose(float(b["state"]) - float(a["state"]),
+                                   float(b["sum"]) - float(a["sum"]),
+                                   abs_tol=TOLERANCE_KWH, rel_tol=0)
+                   or float(b["state"]) < float(a["state"]) for a, b in neighbors):
+                continue
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        if (not all(map(math.isfinite, [prev_state, prev_sum, next_state, next_sum, imported_next, *amounts]))
+                or imported_next < 0 or any(not 0 <= amount <= MAX_SINGLE_HOUR_KWH for amount in amounts)
+                or not math.isclose(next_state - prev_state, imported_next + sum(amounts),
+                                    abs_tol=TOLERANCE_KWH, rel_tol=0)):
+            continue
+        amount = amounts[-1]
+        result.append(GapRepairPlan(
+            gap_start=hours[-1], prior_start=start, following_start=finish,
+            prior_sum=prev_sum, following_sum=next_sum, following_state=next_state,
+            missing_kwh=amount, inferred_gap_state=next_state - imported_next,
+            inferred_gap_sum=prev_sum + amount, adjusted_following_sum=next_sum + amount,
+        ))
+    return result
+
+
+def next_native_range(rows, pulses, conflicts, oldest, newest):
+    """Pick up to six missing UTC hours still inside the meter buffer."""
+    stamps = sorted({int(row["start"]) for row in rows})
+    if not oldest or not newest or len(stamps) < 2:
+        return None
+    existing = set(stamps)
+    phase = oldest % 60
+    candidates = [
+        hour for hour in range(stamps[0] + HOUR_SECONDS, stamps[-1], HOUR_SECONDS)
+        if hour not in existing and hour not in conflicts
+        and hour + phase >= oldest and hour + 3540 + phase <= newest
+        and native_hour_pulses(pulses, hour) is None
+    ]
+    if not candidates:
+        return None
+    last = first = candidates[-1]
+    candidate_set = set(candidates)
+    while last - first < 5 * HOUR_SECONDS and first - HOUR_SECONDS in candidate_set:
+        first -= HOUR_SECONDS
+    return first, last + HOUR_SECONDS

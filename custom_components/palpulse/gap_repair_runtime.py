@@ -16,7 +16,7 @@ from homeassistant.helpers.recorder import get_instance
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN
-from .historical_gap import plan_recoverable_gaps
+from .historical_gap import plan_with_native_evidence
 
 HOUR = 3600
 WINDOW = 7 * 24 * HOUR
@@ -41,11 +41,18 @@ async def _read_energy(hass, statistic_id: str) -> list[dict]:
     return await get_instance(hass).async_add_executor_job(read)
 
 
+def _plans(rows, importer):
+    return plan_with_native_evidence(
+        rows, getattr(importer, "_historical_pulses", {}),
+        getattr(importer, "_calibration", None), getattr(importer, "_historical_conflicts", ()),
+    )
+
+
 async def preview_gaps(hass, importer) -> list[dict]:
     """The report is read-only; candidates are revalidated before every write."""
     items = [
-        plan.as_dict() for plan in plan_recoverable_gaps(
-            await _read_energy(hass, importer.statistic_id),
+        plan.as_dict() for plan in _plans(
+            await _read_energy(hass, importer.statistic_id), importer,
         )
     ]
     # A crash after a Recorder sum shift suppresses the original preview,
@@ -109,7 +116,7 @@ async def repair_gap(hass, entry_id: str, gap_start: int) -> dict:
             plan = existing["plan"]
         else:
             candidates = [
-                item.as_dict() for item in plan_recoverable_gaps(rows)
+                item.as_dict() for item in _plans(rows, importer)
                 if item.gap_start == gap_start
             ]
             if len(candidates) != 1:
@@ -145,7 +152,7 @@ async def repair_gap(hass, entry_id: str, gap_start: int) -> dict:
         ):
             raise ValueError("Missing hour is now occupied by different data. Refusing overwrite")
 
-        if before:
+        if before and not after:
             if gap_row is not None:
                 raise ValueError("Gap exists but following sums were not adjusted. Review required")
             recorder.async_adjust_statistics(
