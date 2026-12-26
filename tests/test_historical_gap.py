@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).parents[1] / "custom_components" / "palpulse"))
-from historical_gap import plan_recoverable_gaps  # noqa: E402
+from historical_gap import plan_recoverable_gaps, plan_with_native_evidence, next_native_range  # noqa: E402
 
 
 def row(hour, state, total):
@@ -32,6 +32,25 @@ class HistoricalGapTests(unittest.TestCase):
             row(0, 10, 100), row(1, 11, 101), row(4, 16, 102),
             row(5, 17, 103),
         ]), [])
+
+    def test_native_two_hour_gap_repaired_newest_first(self):
+        rows = [row(0, 10, 100), row(1, 11, 101), row(4, 16, 102), row(5, 17, 103)]
+        pulses = {hour * 3600 + minute * 60 + 17: 100 if hour == 2 else 300
+                  for hour in (2, 3) for minute in range(60)}
+        plans = plan_with_native_evidence(rows, pulses, 6000)
+        self.assertEqual(len(plans), 1)
+        self.assertEqual(plans[0].gap_start, 3 * 3600)
+        self.assertEqual(plans[0].missing_kwh, 3)
+        self.assertEqual(plans[0].inferred_gap_state, 15)
+        self.assertEqual(plans[0].inferred_gap_sum, 104)
+        repaired = [row(0, 10, 100), row(1, 11, 101), row(3, 15, 104),
+                    row(4, 16, 105), row(5, 17, 106)]
+        self.assertEqual(plan_with_native_evidence(repaired, pulses, 6000)[0].missing_kwh, 1)
+        self.assertEqual(plan_with_native_evidence(rows, pulses, 6000, {2 * 3600}), [])
+        self.assertEqual(plan_with_native_evidence(rows, pulses, 3000), [])
+        del pulses[2 * 3600 + 17]
+        self.assertEqual(plan_with_native_evidence(rows, pulses, 6000), [])
+        self.assertEqual(next_native_range(rows, pulses, set(), 17, 5 * 3600 + 17), (2 * 3600, 3 * 3600))
 
     def test_refuse_counter_reset(self):
         self.assertEqual(plan_recoverable_gaps([

@@ -232,3 +232,23 @@ def hourly_statistic(hour: CompletedHour, baseline_pulses: int, calibration: flo
     if hour.last_total < baseline_pulses:
         raise ValueError("Counter went backwards")
     return (hour.last_total / calibration, (hour.last_total - baseline_pulses) / calibration)
+
+
+def parse_historical_batch(data: Mapping[str, object], target_mac: str, now: int):
+    """Validate a read-only native pulse batch; it is never an ACK event."""
+    try:
+        if data.get("historical_only") != "true" or normalize_mac(str(data.get("meter", ""))) != target_mac:
+            return None
+        start = int(str(data["timestamp"]))
+        calibration = float(str(data["pulses_per_kwh"]))
+        encoded = str(data["pulses_csv"])
+        if len(encoded) > 180 or not (math.isfinite(calibration) and 1 <= calibration <= 1000000):
+            return None
+        pulses = [int(value) for value in encoded.split(",")]
+        if not 1 <= len(pulses) <= 30 or not all(0 <= value <= 65535 for value in pulses):
+            return None
+        if start < now - MAX_BACKFILL_AGE or start + (len(pulses) - 1) * 60 > now + FUTURE_TOLERANCE:
+            return None
+        return calibration, [(start + i * 60, value) for i, value in enumerate(pulses)]
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
