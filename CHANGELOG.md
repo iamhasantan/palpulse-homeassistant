@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.0.2
+
+### What's Changed
+
+- Retain late and skipped native measurements in a durable rolling seven-day historical evidence ledger.
+- Automatically request eligible missing native ranges from PalPulse ESPHome 1.1 when live acknowledged delivery is caught up.
+- Support consecutive missing hourly energy rows when complete original native measurements and surrounding Recorder counters agree. Restore newest eligible hour first using the existing verified backup and resumable journal.
+- Refuse conflicting evidence and counter inconsistencies rather than estimating missing consumption. Historical cost repair remains a separate protected operation.
+- Add regression coverage for late events, restart persistence and multi-hour gap evidence.
+
+### Upgrading
+
+Requires Home Assistant Core 2026.11.1 or newer. Update the ESPHome component to 1.1 for targeted replay. Preserve existing meter entries, checkpoints and repair journals. Historical evidence collection is automatic; applying Recorder corrections still requires administrator confirmation and a verified backup. Recovery of measurements absent from the meter buffer or missing from the firmware cumulative counter is not guaranteed.
+
 ## 1.0.1
 
 Released 15 December 2026.
