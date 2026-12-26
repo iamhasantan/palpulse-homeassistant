@@ -8,6 +8,12 @@ on:
       - CHANGELOG.md
       - .github/workflows/release.yml
   workflow_dispatch:
+    inputs:
+      approve_stable:
+        description: 'Explicitly approve publishing a stable release after hardware testing'
+        type: boolean
+        default: false
+        required: true
 
 permissions:
   contents: write
@@ -41,9 +47,18 @@ jobs:
         run: |
           set -euo pipefail
           version="$(python -c 'import json; print(json.load(open("custom_components/palpulse/manifest.json"))["version"])')"
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Expected a regular MAJOR.MINOR.PATCH version in the integration manifest"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(b[1-9][0-9]*)?$ ]]; then
+            echo "::error::Expected MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCHbN in the integration manifest"
             exit 1
+          fi
+          if [[ "$version" =~ b[0-9]+$ ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "${{ inputs.approve_stable }}" != true ]]; then
+              echo "::error::Stable publishing requires explicit manual approval after testing"
+              exit 1
+            fi
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
           fi
           echo "tag=$version" >> "$GITHUB_OUTPUT"
       - name: Extract matching release notes
@@ -66,19 +81,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
         run: |
           set -euo pipefail
+          if [[ "$PRERELEASE" == true ]]; then
+            channel=(--prerelease --latest=false)
+          else
+            channel=(--prerelease=false --latest)
+          fi
           title="PalPulse for Home Assistant $TAG"
           notes="$RUNNER_TEMP/palpulse-release-notes.md"
-          # HACS/Marketplace detects normal GitHub releases by version tag.
-          # Regular releases are published in the default update channel.
+          # Betas are opt-in; stable releases require explicit approval.
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Refreshing release notes for $TAG (preserving existing tag)"
             gh release edit "$TAG" \
               --repo "$GITHUB_REPOSITORY" \
               --title "$title" \
               --notes-file "$notes" \
-              --latest
+              "${channel[@]}"
           else
             echo "Publishing new release $TAG for HACS"
             gh release create "$TAG" \
@@ -86,10 +106,10 @@ jobs:
               --target "$GITHUB_SHA" \
               --title "$title" \
               --notes-file "$notes" \
-              --latest
+              "${channel[@]}"
           fi
-          if [[ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease --jq .isPrerelease)" != "false" ]]; then
-            echo "::error::Release must not be a GitHub pre-release for default Marketplace discovery"
+          if [[ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease --jq .isPrerelease)" != "$PRERELEASE" ]]; then
+            echo "::error::Release channel differs from requested version"
             exit 1
           fi
           actual_notes="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)"
@@ -98,24 +118,24 @@ jobs:
             exit 1
           fi
 
-      - name: Retire superseded development releases (1.0.1 only)
-        if: steps.version.outputs.tag == '1.0.1'
+      - name: Withdraw mistakenly published stable release after beta verification
+        if: steps.version.outputs.tag == '1.0.2b3'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
-          latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
-          test "$latest" = "1.0.1"
-          # Delete only the existing development release objects requested
-          # for this launch. Keep Git tags/commits for traceability.
-          for old in 1.0.1b5 1.0.1b6 1.0.1b7; do
-            if gh release view "$old" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-              gh release delete "$old" --repo "$GITHUB_REPOSITORY" --yes
-            fi
-          done
-          remaining="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')"
-          test "$remaining" = "1.0.1" || {
-            echo "::error::Unexpected remaining release objects: $remaining"
+          test "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = true
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(gh release view '1.0.1' --json isPrerelease --jq .isPrerelease)" = false
+          if gh release view '1.0.2' >/dev/null 2>&1; then
+            gh release delete '1.0.2' --yes
+          fi
+          # Keep the withdrawn Git tag for existing pinned installations and audit history.
+          gh release edit '1.0.1' --latest
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = '1.0.1'
+          if gh release view '1.0.2' >/dev/null 2>&1; then
+            echo "::error::Withdrawn stable release still exists"
             exit 1
-          }
+          fi
