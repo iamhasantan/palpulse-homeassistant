@@ -130,6 +130,8 @@ async def apply(hass, entry, *, confirm: bool, digest: str | None = None,
     cost_manager = hass.data.get(f"{DOMAIN}_cost_migration", {}).get(entry.entry_id)
     if importer is None or writer is None or manager is None:
         raise ValueError("Recorder, cost writer or verified backup manager unavailable")
+    if getattr(importer, "_native_repair", {}).get("status") in ("prepared", "writing", "verified"):
+        raise ValueError("Finish protected native energy reconciliation first")
     if manager.busy or (cost_manager is not None and cost_manager.busy):
         raise ValueError("A historical migration is running")
     from . import unified_cost_recovery as unified
@@ -148,6 +150,8 @@ async def apply(hass, entry, *, confirm: bool, digest: str | None = None,
     try:
         async with importer._lock:
             async with writer._lock:
+                if getattr(importer, "_native_repair", {}).get("status") in ("prepared", "writing", "verified"):
+                    raise ValueError("Finish protected native energy reconciliation first")
                 store = _store(hass, importer.mac)
                 legacy_store = _legacy_store(hass, importer.mac)
                 saved = await store.async_load() or {}

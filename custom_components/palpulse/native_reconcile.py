@@ -1,0 +1,123 @@
+"""Plan measured historical corrections without changing existing raw states."""
+from __future__ import annotations
+
+import math
+from .historical_gap import native_hour_pulses, HOUR_SECONDS as HOUR, TOLERANCE_KWH as TOL
+
+def same(a, b):
+    if a is None or b is None:
+        return a is None and b is None
+    try:
+        return math.isclose(float(a), float(b), rel_tol=0, abs_tol=TOL)
+    except (ValueError, TypeError, OverflowError):
+        return False
+
+def pair(row):
+    return None if row is None else [float(row["state"]), float(row["sum"])]
+
+def matches(row, expected):
+    try:
+        actual = pair(row)
+        return actual is None and expected is None or (
+            actual is not None and expected is not None
+            and all(same(a,b) for a,b in zip(actual, expected, strict=True))
+        )
+    except (KeyError, ValueError, TypeError, OverflowError):
+        return False
+
+def build_native_plan(rows, pulses, calibration, conflicts, last_hour, last_total):
+    """Require complete native spans and two coherent native anchor hours.
+    Never decrease existing consumption or move raw firmware counters.
+    Missing raw states are reconstructed backwards from the following
+    measured anchor; they are not independent historical counter readings.
+    """
+    if not calibration or not math.isfinite(calibration) or calibration <= 0 or last_hour is None or last_total is None:
+        return None
+    try:
+        ordered = sorted(rows, key=lambda r: int(r["start"]))
+        by = {int(r["start"]): r for r in ordered}
+        stamps = list(by)
+        if len(by) != len(ordered) or not stamps or stamps[-1] != last_hour:
+            return None
+        if any(t % HOUR for t in stamps) or not same(by[last_hour]["state"], last_total/calibration):
+            return None
+        if any(not all(math.isfinite(v) for v in pair(r)) for r in ordered):
+            return None
+        if any(float(b["sum"]) < float(a["sum"])-TOL or float(b["state"]) < float(a["state"])-TOL
+               for a,b in zip(ordered,ordered[1:])):
+            return None
+    except (ValueError, TypeError, KeyError, OverflowError):
+        return None
+    conflicts = set(conflicts)
+    repairs, proven, native = {}, {}, {}
+    for t in range(stamps[0]+HOUR, stamps[-1]+1, HOUR):
+        value = native_hour_pulses(pulses,t)
+        if value is not None and t not in conflicts and 0 <= value[1]/calibration <= 100:
+            native[t] = (value[0],value[1]/calibration)
+    runs, run = {}, []
+    for t in sorted(native):
+        if run and (t != run[-1]+HOUR or native[t][0] != native[run[-1]][0]):
+            for h in run:
+                runs[h] = tuple(run)
+            run = []
+        run.append(t)
+    for h in run:
+        runs[h] = tuple(run)
+    anchors = set()
+    for a,b in zip(stamps,stamps[1:]):
+        if b == a+HOUR and b in native:
+            sa,sb = pair(by[a]),pair(by[b])
+            if same(sb[1]-sa[1],native[b][1]) and same(sb[0]-sa[0],native[b][1]):
+                anchors.add(b)
+    for a,b in zip(stamps,stamps[1:]):
+        hours = list(range(a+HOUR,b+1,HOUR))
+        if not hours or len(hours)>24 or any(h not in native for h in hours):
+            continue
+        evidence_run = runs.get(b,())
+        if len(set(evidence_run) & anchors)<2 or not all(h in evidence_run for h in hours):
+            continue
+        before,after = pair(by[a]),pair(by[b])
+        old = after[1]-before[1]
+        amounts = [native[h][1] for h in hours]
+        actual = sum(amounts)
+        raw = after[0]-before[0]
+        if old < -TOL or old > amounts[-1]+TOL or raw < old-TOL or raw > actual+TOL:
+            continue
+        if same(old,actual) and len(hours)==1:
+            continue
+        states = [after[0]-sum(amounts[i+1:]) for i in range(len(hours)-1)]
+        if states and states[0] < before[0]-TOL:
+            continue
+        for i,h in enumerate(hours):
+            increment = amounts[i] if i<len(states) else amounts[i]-old
+            if h not in by or increment > TOL:
+                repairs[h] = {"kwh":amounts[i],"add":max(0.0,increment),
+                              "state":states[i] if i<len(states) else after[0],
+                              "missing":h not in by}
+        for h in evidence_run:
+            proven[h] = native[h][1]
+    if not repairs:
+        return None
+    first = min(repairs)
+    prior = max(t for t in stamps if t<first)
+    targets = []
+    running = float(by[prior]["sum"])
+    shift = 0.0
+    for h in sorted(set(t for t in stamps if t>prior)|set(repairs)):
+        row = by.get(h)
+        item = repairs.get(h)
+        if item:
+            shift += item["add"]
+        if row is None:
+            running += item["kwh"]
+            target = [item["state"],running]
+        else:
+            running = float(row["sum"])+shift
+            target = [float(row["state"]),running]
+        targets.append({"start":h,"old":pair(row),"new":target})
+    if len(targets)>168 or any(not all(math.isfinite(x) for x in t["new"]) for t in targets):
+        return None
+    return {"prior":prior,"anchor":pair(by[prior]),"tail":targets,"calibration":calibration,
+            "changes":[{"start":h,**repairs[h]} for h in sorted(repairs)],
+            "verified_native":{str(h):v for h,v in proven.items()},
+            "added_kwh":sum(x["add"] for x in repairs.values())}

@@ -197,6 +197,8 @@ async def apply(hass, entry, *, confirm, expected_digest):
     if not confirm or not isinstance(expected_digest, str) or len(expected_digest) != 64:
         raise ValueError("Assess and explicitly confirm the protected recovery digest first")
     importer, writer, manager = context(hass, entry)
+    if getattr(importer, "_native_repair", {}).get("status") in ("prepared", "writing", "verified"):
+        raise ValueError("Finish protected native energy reconciliation first")
     key = entry.entry_id
     active = hass.data.setdefault(f"{DOMAIN}_cost_reconcile_active", {})
     if active.get(key):
@@ -207,6 +209,8 @@ async def apply(hass, entry, *, confirm, expected_digest):
         async with importer._lock:
             async with writer._lock:
                 context(hass, entry)
+                if getattr(importer, "_native_repair", {}).get("status") in ("prepared", "writing", "verified"):
+                    raise ValueError("Finish protected native energy reconciliation first")
                 saved = await journal_store.async_load() or {}
                 if saved.get("status") in INCOMPLETE:
                     if saved["plan"]["digest"] != expected_digest:

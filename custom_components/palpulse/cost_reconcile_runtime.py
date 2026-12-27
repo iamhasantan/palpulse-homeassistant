@@ -370,6 +370,8 @@ async def apply_cost_reconciliation(
     cost_manager = hass.data.get(f"{DOMAIN}_cost_migration", {}).get(entry_id)
     if importer is None or writer is None or manager is None:
         raise ValueError("Energy, cost recorder or verified backup manager unavailable")
+    if getattr(importer, "_native_repair", {}).get("status") in ("prepared", "writing", "verified"):
+        raise ValueError("Finish protected native energy reconciliation first")
     if manager.busy or (cost_manager is not None and cost_manager.busy):
         raise ValueError("An existing historical migration is active")
     active = hass.data.setdefault(f"{DOMAIN}_cost_reconcile_active", {})
@@ -493,6 +495,8 @@ async def apply_cost_reconciliation(
 
         async with importer._lock:
             async with writer._lock:
+                if getattr(importer, "_native_repair", {}).get("status") in ("prepared", "writing", "verified"):
+                    raise ValueError("Finish protected native energy reconciliation first")
                 if manager.busy or (cost_manager and cost_manager.busy):
                     raise ValueError("A migration started during reconciliation")
                 if writer._pending and not (day_recalculation or _queued_hours_covered(writer._pending, plan)):

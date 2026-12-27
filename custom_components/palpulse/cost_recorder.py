@@ -238,7 +238,11 @@ class PalPulseCostRecorder:
         """Retry the journal, then safely reconstruct absent fixed-band costs."""
         if not is_cost_enabled(self.entry.options):
             return
+        if getattr(self.energy_importer, "_native_repair", {}).get("status") in ("prepared", "writing", "verified"):
+            return
         async with self._lock:
+            if getattr(self.energy_importer, "_native_repair", {}).get("status") in ("prepared", "writing", "verified"):
+                return
             self._last_retry_utc = int(time.time())
             self._retry_count += 1
             from .unified_cost_recovery import active_recovery
@@ -260,6 +264,8 @@ class PalPulseCostRecorder:
         # gap-repair worker can lock both energy and cost Recorders. An
         # independently proven <=24-hour repair may run unattended only when
         # no legacy monetary repair or migration is outstanding.
+        if getattr(self.energy_importer, "_native_repair", {}).get("cost_days"):
+            return
         now = time.monotonic()
         if now - self._last_missing_cost_check >= 1800:
             self._last_missing_cost_check = now
