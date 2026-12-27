@@ -153,3 +153,57 @@ class NativeRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.importer._native_repair["status"],"complete")
         self.assertAlmostEqual(self.importer._native_repair["plan"]["added_kwh"],1.8684375)
         self.assertEqual(self.importer._native_repair["backup_id"],"backup")
+
+    async def test_completed_b5_energy_repair_resumes_real_cost_worker(self):
+        from custom_components.palpulse import cost_reconcile_runtime as cost_runtime
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        # Match the persisted b5 state after a successful energy repair and
+        # the failed pricing import. Exercise _cost itself, not a mock of it.
+        await runtime._verify_and_write(self.importer,self.saved)
+        self.importer._import.reset_mock()
+        self.saved["cost_status"]="Cost correction deferred: cannot import name CONF_PRICING_MODE"
+        entry=SimpleNamespace(entry_id="meter",options={"pricing_mode":"custom_time_of_use"})
+        self.hass.data={"palpulse":{"meter":self.importer},"palpulse_cost":{"meter":object()}}
+        self.hass.config_entries=SimpleNamespace(async_get_entry=lambda key:entry)
+        start=BASE+2*H
+        plan={"repair_safe":True,"missing_energy_hours":0,"retained_hours":0,
+              "free_uncertain_dates":[],"start_utc":start,"end_utc":start+H,
+              "anchor_utc":start-H,"anchor_sum":10.0,"digest":"a"*64,
+              "rows":[{"start":start,"source":"recorded_sum","kwh":.8884375,
+                       "date":"2026-12-25","old_sum":None,"increment":.31}]}
+        with patch.object(runtime,"_other_work",AsyncMock(return_value=False)), patch.object(cost_runtime,"preview_cost_reconciliation",AsyncMock(return_value=plan)) as preview, patch.object(cost_runtime,"apply_cost_reconciliation",AsyncMock(return_value={"applied":True})) as apply:
+            await runtime.reconcile(self.importer)
+        preview.assert_awaited_once()
+        apply.assert_awaited_once_with(self.hass,entry,"2026-12-25",datetime.now(ZoneInfo("Australia/Melbourne")).date().isoformat(),"a"*64)
+        self.importer._import.assert_not_called()
+        self.assertEqual(self.saved["status"],"complete")
+        self.assertEqual(self.saved["cost_days"],[])
+        self.assertEqual(self.saved["cost_status"],"Cost reconciliation verified")
+        self.assertAlmostEqual(self.saved["plan"]["added_kwh"],1.8684375)
+
+    async def test_cost_disabled_keeps_completed_energy(self):
+        await runtime._verify_and_write(self.importer,self.saved)
+        self.hass.data={}
+        entry=SimpleNamespace(entry_id="meter",options={})
+        await runtime._cost(self.importer,entry,self.saved)
+        self.assertEqual(self.saved["status"],"complete")
+        self.assertEqual(self.saved["cost_days"],[])
+        self.assertEqual(self.saved["cost_status"],"PalPulse custom pricing not enabled")
+
+    async def test_cost_worker_refuses_unverified_native_amount(self):
+        from custom_components.palpulse import cost_reconcile_runtime as cost_runtime
+        await runtime._verify_and_write(self.importer,self.saved)
+        entry=SimpleNamespace(entry_id="meter",options={"pricing_mode":"custom_time_of_use"})
+        self.hass.data={"palpulse_cost":{"meter":object()}}
+        start=BASE+2*H
+        plan={"repair_safe":True,"missing_energy_hours":0,"retained_hours":0,
+              "free_uncertain_dates":[],"start_utc":start,"end_utc":start+H,
+              "anchor_utc":start-H,"anchor_sum":10.0,"digest":"b"*64,
+              "rows":[{"start":start,"source":"recorded_sum","kwh":.9,
+                       "date":"2026-12-25","old_sum":None,"increment":.31}]}
+        with patch.object(runtime,"_other_work",AsyncMock(return_value=False)), patch.object(cost_runtime,"preview_cost_reconciliation",AsyncMock(return_value=plan)), patch.object(cost_runtime,"apply_cost_reconciliation",AsyncMock()) as apply:
+            with self.assertRaisesRegex(ValueError,"independently verified native energy"):
+                await runtime._cost(self.importer,entry,self.saved)
+            apply.assert_not_awaited()
+        self.assertTrue(self.saved["cost_days"])
