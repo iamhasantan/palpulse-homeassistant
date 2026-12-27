@@ -330,6 +330,8 @@ class ImporterTests(unittest.IsolatedAsyncioTestCase):
         restored = palpulse.PalPulseImporter(self.hass, MAC)
         await restored.async_load()
         self.assertEqual(len(restored._historical_pulses), 60)
+        self.assertEqual(restored.health["historical_evidence_minutes"], 60)
+        self.assertEqual(restored.health["historical_evidence_hours"][BASE + 3600], 60)
         self.assertEqual(restored._historical_pulses[missing], 10)
         self.assertEqual(restored._last_timestamp, cursor)
         self.assertEqual(len(RECORDER_IMPORTS), 2)
