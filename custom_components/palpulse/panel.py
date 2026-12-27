@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import logging
+import json
 
 from homeassistant.components import frontend, panel_custom
 from homeassistant.components.http import StaticPathConfig
@@ -13,7 +14,7 @@ from .panel_api import async_register_panel_api
 
 _LOGGER = logging.getLogger(__name__)
 PANEL_PATH = "palpulse"
-PANEL_VERSION = "1.0.1"
+PANEL_VERSION = json.loads(Path(__file__).with_name("manifest.json").read_text(encoding="utf-8"))["version"]
 PANEL_MODULE = f"/api/palpulse_frontend/palpulse-panel.js?v={PANEL_VERSION}"
 PANEL_KEY = f"{DOMAIN}_panel_registered"
 STATIC_KEY = f"{DOMAIN}_panel_static_registered"
