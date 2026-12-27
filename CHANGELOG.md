@@ -1,140 +1,64 @@
 # Changelog
 
-## 1.0.2b6
+## 1.0.2b7
 
-Beta preview. Stable remains 1.0.1.
-
-### What's Changed
-
-- Correct the pricing constants import in automatic post-energy-repair cost reconciliation.
-- Retry existing completed b5 energy repairs' pending cost work without repeating or discarding the energy repair, backup, or journal.
-- Exercise the actual automatic cost worker in regression tests, including disabled pricing and mismatched native evidence.
-
-### Upgrade
-
-Update the HACS integration and restart Home Assistant. Existing repaired energy and pending cost dates remain intact. Cost correction still requires verified dated tariff inputs, original evidence and a verified backup. Keep ESPHome 1.1b3.
-
-## 1.0.2b5
-
-Beta preview. Stable remains 1.0.1.
+**Consolidated beta for stable-release acceptance testing.** This release includes the functionality and fixes from the initial development builds, 1.0.1 and every 1.0.2 beta through b6. Runtime functionality is unchanged from b6. This is the sole supported release for this testing round, not a stable release. Previous GitHub releases have been superseded.
 
 ### What's Changed
 
-- Automatically audit settled recorded hours as well as missing hours using original ESPHome native minute measurements within the seven-day evidence window.
-- Restore independently proven missing and under-recorded energy, including counter deficits, after a verified Recorder-inclusive backup. Preserve all existing raw meter states and later hourly increments. Missing row states are reconstructed from surrounding native evidence and the following raw anchor; actual consumption is never estimated.
-- Journal original/target Recorder rows and block overlapping live writes while a native repair is incomplete. Verify every batch and resume without double-counting; preserve NVS and ACK cursors.
-- Automatically attempt dated tariff reconciliation after energy recovery, only with full pricing evidence and unchanged unrelated billing-day charges. Defer ambiguous data, conflicting counters, unverified backups and competing journals to review.
-- Display automatic repair progress and cost status in Hourly history.
+#### Local energy monitoring and durable delivery
 
-### Upgrade
+- Local Powerpal BLE monitoring through ESPHome, with live power, timestamped native minute history, completed UTC-hour energy statistics and cumulative kWh for the Home Assistant Energy dashboard.
+- Automatic per-meter ACK and replay action discovery, including delayed ESPHome registrations, ambiguity checks and optional advanced overrides. ESP32 checkpoints and acknowledgement cursors survive ordinary restarts and OTA updates.
+- FIFO native event processing, independent cost recovery after startup, Recorder-executor reads, bounded write confirmation and durable checkpoints. Retry delayed data without duplicating consumption.
+- Counter and timestamp continuity checks, duplicate protection, settled-hour audits, recovery of supported sparse history, and explicit detection of missing or inconsistent data. Resume imports from the saved checkpoint rather than skipping long backlogs.
+- Support multiple physical meters and protected replacement of an ESP32 without resetting Recorder totals. Do not use replacement mode for a different physical meter.
 
-Update the existing HACS integration and restart Home Assistant. Keep ESPHome 1.1b3. Automatic reconciliation is enabled for eligible original evidence; configure Recorder-inclusive backups. This beta needs real-device and Recorder validation.
+#### Automatic historical energy reconciliation
 
-## 1.0.2b4
+- Maintain a rolling seven-day native-minute evidence ledger, including delayed and skipped data. Automatically request missing and recorded settled hours from compatible ESPHome firmware to detect both missing and under-recorded consumption.
+- Collect complete original native minute batches, validate timestamp phase, pulse calibration, surrounding Recorder anchors and the live raw counter. Conflicting or incomplete measurements are never invented.
+- Automatically repair independently proven missing and under-recorded energy, including supported counter deficits, following a verified Recorder-inclusive backup. Existing raw meter states are preserved; missing-row states may be reconstructed from the surrounding measured evidence, not represented as independently measured raw counters.
+- Carry only the demonstrated energy correction into subsequent cumulative sums, preserving later hourly increments. Update the durable importer offset without modifying firmware NVS or ACK cursors.
+- Preserve original and target rows in a resumable journal; verify each batch and block conflicting writes or migrations while an incomplete native repair is protected. Retry without double-counting.
+- The native repair dashboard reports original evidence counts, recovered kWh, Recorder state and sum comparisons, discrepancies, corrected hours, verified rows, backup reference and cost status. Unsupported gaps remain visible for review.
 
-Beta preview. Stable remains 1.0.1.
+#### Electricity pricing and automatic cost reconciliation
 
-### What's Changed
+- Flat and time-of-use pricing, peak/shoulder/off-peak rates, separate weekday and weekend windows, capped free electricity, excess rates, daily supply charges and dated tariff profiles. Costs are indicative and must be compared with the retailer's bill.
+- Allocate tariffs by local billing date, including 23-, 24- and 25-hour daylight-saving days. Apply the daily supply fee once and retain the actual free-energy allowance.
+- Publish optional external electricity cost statistics for the native Energy dashboard. Preserve queued cost jobs and retry independently of energy collection.
+- Automatically reprice independently supported historical gaps and attempt dated tariff reconciliation after native energy repair. Preserve unrelated hourly charges; defer if energy, original monetary anchors, date-effective tariffs, backups or competing journals cannot be verified.
+- Resume pending cost work from completed energy repairs without repeating the energy correction. Includes the b6 runtime pricing-import fix and regression coverage of the actual automatic cost worker.
+- Verify live Recorder cost writes using bounded read-only retries (up to 57.85 seconds of scheduled waits after the queue barrier). Submit once per attempt, stop on unexpected values, and advance the durable cursor only after exact state/sum confirmation.
+- Persistent cost recovery activity records the last 50 incidents, including retry count, errors and resolution. Overview health uses current unresolved Recorder evidence rather than lifetime recovery counts.
 
-- Consolidate PR #63's audited meter and cost health, persistent recovery activity, bounded Recorder cost confirmation and duplicate-submission safeguards with current main.
-- Include PR #65's historical replay diagnostics, durable native evidence counts and manifest-derived dashboard version/cache key.
-- Explain historical gap refusal reasons, per-hour native minute counts and energy, Recorder state/sum movements, implied missing consumption and the unexplained difference. Keep the existing repair eligibility and backup checks unchanged.
-- Add regression tests for historical diagnostics, cost confirmation and sidebar health.
+#### Protected historical tools and migration
 
-### Upgrading
+- Preview, import and undo compatible legacy energy and monetary statistics for the same meter. Preserve source data, verify cutover anchors and require Recorder-inclusive backups for protected changes.
+- Assess missing monetary hours separately from contract-wide reconciliation; independently price proven consumption and preserve later hourly charges when cumulative counters are shifted.
+- Preview and explicitly approve full-day recalculation and historical contract reconciliation using the actual dated tariff and original Recorder energy. Older dates without reliable pricing remain unsupported.
+- Retain verified backups and original/target snapshots, validate migrated state/sum offsets, pin tariff revisions and persist batch progress. Resume interrupted or overlapping cost journals only when independent evidence supports the correction. Archived legacy compatibility paths remain available for supported recovery cases.
+- Provide detailed failure stages, changed-energy assessments, stale-preview protection and guarded recovery when the live tail advances. Unknown data stays unknown; do not clear journals or reset counters to force recovery.
 
-Back up Home Assistant including Recorder, update the existing HACS integration to this beta and restart Home Assistant. Keep ESPHome 1.1b3; no NVS reset, meter recreation or history rewrite is required. Historical recovery remains read-only until explicit backup-first confirmation.
+#### Home Assistant experience and quality
 
-## 1.0.2b3
+- Automatically installed PalPulse sidebar with Overview, electricity pricing, Hourly history, migration, ESP32 checkpoint/replay diagnostics, settings and backup controls.
+- Live health and historical audit status, actionable refusal reasons, per-hour evidence counts, progress and recovery history, CSV export and optional Lovelace control-centre template.
+- Dashboard version and frontend cache key follow the integration manifest.
+- Home Assistant and HACS metadata validation, Python accounting and recovery regression tests, JavaScript syntax and sidebar tests, including backup refusal, partial-write resume, duplicate protection, delayed Recorder visibility and native evidence/cost reconciliation.
+- Current installation, recovery and technical documentation is aligned with this beta. Detailed previous development and release notes remain in the [archive](docs/development-changelog.md).
 
-Beta preview. Not a stable release; real-device validation is required. The previous stable release is 1.0.1.
+### Requirements and upgrading
 
-### What's Changed
+- **Home Assistant Core 2026.11.1 or newer.**
+- **PalPulse ESPHome 1.1b3** is the recommended tested firmware pairing for targeted historical replay. Enable the documented native history and acknowledged-delivery options. Normal metering may work with earlier compatible firmware, but targeted recovery requires a matching range action.
+- Create a Home Assistant backup including Recorder before upgrading. In HACS, select the 1.0.2b7 prerelease (enable beta versions or use Redownload/version selection if necessary), update in place, restart Home Assistant and refresh the browser.
+- Preserve the meter entry, tariff profiles, existing statistics, backups, Store journals and ESP32 NVS. Do not delete and recreate the integration or reset the firmware.
+- Automatic repair is enabled for eligible evidence and still requires verified backups. Full-day and larger unsupported or ambiguous historical repairs remain subject to review and explicit approval.
 
-- Retain late and skipped native measurements in a durable rolling seven-day historical evidence ledger.
-- Automatically request eligible missing native ranges from PalPulse ESPHome 1.1b1 when live acknowledged delivery is caught up.
-- Support consecutive missing hourly energy rows when complete original native measurements and surrounding Recorder counters agree. Restore newest eligible hour first using the existing verified backup and resumable journal.
-- Refuse conflicting evidence and counter inconsistencies rather than estimating missing consumption. Historical cost repair remains a separate protected operation.
-- Add regression coverage for late events, restart persistence and multi-hour gap evidence.
+### Stable-release acceptance
 
-### Upgrading
+Before promoting this beta, validate normal metering, restart continuity, acknowledged delivery, native replay, automatic energy and cost repair, duplicate replay, backup refusal and interrupted-journal recovery on real Home Assistant Recorder and ESPHome installations. Check historical energy and dated tariff totals against the source evidence. CI alone does not prove billing accuracy or real-device recovery.
 
-Requires Home Assistant Core 2026.11.1 or newer. Update the ESPHome component to 1.1b1 for targeted replay. Preserve existing meter entries, checkpoints and repair journals. Historical evidence collection is automatic; applying Recorder corrections still requires administrator confirmation and a verified backup. Recovery of measurements absent from the meter buffer or missing from the firmware cumulative counter is not guaranteed.
-
-## 1.0.2b2
-
-### What's Changed
-
-Includes all 1.0.2b1 dashboard and recovery improvements. The live hourly cost writer now waits for Recorder's committed statistic to become visible, using the same bounded read-back schedule as historical recovery (up to 57.85 seconds of scheduled waits after the queue barrier).
-
-- Submit the cost write only once per attempt, then retry reads instead of writes while the row is absent.
-- Confirm the exact hour, cumulative sum and state before advancing the durable cost cursor. Unexpected values stop verification immediately; no conflicting row is overwritten.
-- Preserve the pending journal and existing automatic retry if confirmation times out. Ordinary delayed commits that confirm within the wait are not recorded as failures.
-- Add regression coverage for delayed visibility, conflicting values, invalid rows and restart recovery after timeout.
-
-Home Assistant Core 2026.11.1 or newer is required. Update in place through HACS and restart Home Assistant. No firmware, tariff or historical data changes are required; the previous beta's recovery activity remains available. This is an optional beta, not a stable release.
-
-## 1.0.2b1
-
-### What's Changed
-
-- The Overview now uses the recent settled Recorder audit to report current meter health. Exact counter recoveries remain visible as lifetime totals, rather than leaving a healthy meter marked as having gaps.
-- Cost status distinguishes ongoing retries, current costs, missing mature hours and Recorder conflicts.
-- A persistent per-meter cost recovery activity log keeps the last 50 incidents, including first failure, attempt count, error and resolution time.
-- Recorder confirmation errors now distinguish missing target rows, unexpected rows and mismatched cumulative costs. The existing five-minute retry, durable checkpoint and no-overwrite safeguards remain in place.
-
-### Testing this beta
-
-This is an optional HACS pre-release for testing the dashboard and cost recovery improvements alongside the separate ESPHome BLE authentication trial. Home Assistant Core 2026.11.1 or newer is required. No ESPHome update is required for these Home Assistant changes.
-
-Back up Home Assistant including Recorder, update the existing integration, restart Home Assistant and refresh the browser. Existing meter settings, statistics and recovery journals are retained. The activity log starts with new incidents; it does not reconstruct earlier failures.
-
-## 1.0.1
-
-Released 15 December 2026.
-
-### What's Changed
-
-This is the first regular release of PalPulse for Home Assistant. It brings together the work from our earlier development builds into one installable version.
-
-#### Energy history you can rely on
-
-- Timestamped hourly Powerpal statistics, cumulative energy tracking and duplicate protection.
-- Local ESPHome history delivery with automatically discovered acknowledgements, persistent ESP32 checkpoints and replay of buffered measurements after interruptions.
-- Checks for missing and inconsistent Recorder hours, with automatic retries for recoverable energy and cost jobs.
-
-#### Electricity pricing
-
-- Flat and time-of-use tariffs, weekday and weekend schedules, peak, shoulder and off-peak rates, free electricity windows, daily caps, excess rates and daily supply charges.
-- Historical tariff profiles with effective dates, so older usage can be priced using the appropriate contract.
-- Electricity cost statistics for the Home Assistant Energy dashboard. Costs remain estimates and should be compared with your retailer's bill.
-
-#### Migration and recovery
-
-- Preview and import compatible energy and monetary history from older integrations, with protected undo and migration checks.
-- Assess missing electricity costs, recalculate a complete local billing day, and repair supported historical gaps without changing the underlying energy readings.
-- Recover overlapping interrupted monetary repairs together when the original values, dated tariffs and meter evidence can be independently verified. Preserve later hourly charges when shifting cumulative totals.
-- Verify a Recorder-inclusive backup before protected corrections, archive earlier repair journals and save progress in resumable batches.
-- Wait for committed Recorder values before advancing a recovery batch. Delayed database visibility no longer causes an immediate verification failure; unexpected values or a bounded timeout still stop the operation.
-- Display verified recovery progress and the last reason a repair stopped.
-
-#### Home Assistant experience
-
-- A dedicated PalPulse sidebar with live health, electricity pricing, hourly history, ESP32 checkpoints, migration, backup controls and CSV export.
-- Updated installation, troubleshooting and technical documentation for the regular release.
-
-### Upgrading
-
-Requires **Home Assistant Core 2026.11.1 or newer** and compatible [PalPulse ESPHome firmware](https://github.com/iamhasantan/palpulse-esphome) for acknowledged history and replay.
-
-Update the existing integration and restart Home Assistant. Do not delete or re-create the meter entry, reset ESP32 NVS, or remove active recovery journals. Take a Recorder-inclusive backup before updating. If a historical repair was interrupted, assess and resume the saved operation from Hourly history.
-
-No firmware change is required when upgrading from the latest compatible development build.
-
-### Known limitations
-
-PalPulse can automatically retry routine recording jobs and recover certain verified gaps. Larger protected historical repairs still require administrator confirmation. If source measurements, tariff evidence or backup requirements cannot be verified, the integration may stop a repair for review. Full unattended historical recovery and an independent authoritative ledger are future work.
-
-Automated tests cover accounting, recovery, delayed Recorder visibility and dashboard actions. These do not establish billing accuracy or guarantee recovery of every real-world history.
-
-For the detailed development history, see the [archived development changelog](docs/development-changelog.md).
+No stable release is currently published. Promotion requires explicit approval after acceptance testing.

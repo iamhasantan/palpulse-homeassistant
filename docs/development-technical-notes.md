@@ -1,4 +1,6 @@
-# Detailed setup and technical notes
+# Archived detailed setup and technical notes
+
+**Historical reference only.** This document describes superseded development versions and old release practices. For current beta 1.0.2b7, use the [current setup guide](setup-and-recovery.md), [technical notes](advanced.md) and [consolidated changelog](../CHANGELOG.md). The older release instructions below are not current policy.
 
 This guide preserves the detailed 0.1 beta documentation for troubleshooting and migration reference. Some menu descriptions may reflect older releases.
 
