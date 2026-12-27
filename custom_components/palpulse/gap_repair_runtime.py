@@ -41,18 +41,19 @@ async def _read_energy(hass, statistic_id: str) -> list[dict]:
     return await get_instance(hass).async_add_executor_job(read)
 
 
-def _plans(rows, importer):
+def _plans(rows, importer, diagnostics=None):
     return plan_with_native_evidence(
         rows, getattr(importer, "_historical_pulses", {}),
         getattr(importer, "_calibration", None), getattr(importer, "_historical_conflicts", ()),
+        diagnostics=diagnostics,
     )
 
 
-async def preview_gaps(hass, importer) -> list[dict]:
+async def preview_gaps(hass, importer, *, diagnostics=None) -> list[dict]:
     """The report is read-only; candidates are revalidated before every write."""
     items = [
         plan.as_dict() for plan in _plans(
-            await _read_energy(hass, importer.statistic_id), importer,
+            await _read_energy(hass, importer.statistic_id), importer, diagnostics,
         )
     ]
     # A crash after a Recorder sum shift suppresses the original preview,

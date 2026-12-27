@@ -223,11 +223,15 @@ async def ws_panel_info(hass, connection, msg) -> None:
             item["cost_repair"] = {"status": "unavailable", "last_error": str(err)[:150]}
         try:
             from .gap_repair_runtime import preview_gaps
-            item["energy_gap_previews"] = await preview_gaps(hass, importer)
+            item["energy_gap_diagnostics"] = []
+            item["energy_gap_previews"] = await preview_gaps(
+                hass, importer, diagnostics=item["energy_gap_diagnostics"],
+            )
             item["energy_gap_scan_error"] = None
         except Exception as err:
             _LOGGER.warning("PalPulse historical gap preview unavailable: %s", err)
             item["energy_gap_previews"] = []
+            item["energy_gap_diagnostics"] = []
             item["energy_gap_scan_error"] = type(err).__name__
         item["replay_service"] = action
         item["replay_available"] = enabled

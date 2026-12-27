@@ -52,6 +52,26 @@ class HistoricalGapTests(unittest.TestCase):
         self.assertEqual(plan_with_native_evidence(rows, pulses, 6000), [])
         self.assertEqual(next_native_range(rows, pulses, set(), 17, 5 * 3600 + 17), (2 * 3600, 3 * 3600))
 
+    def test_native_diagnostics_explain_counter_disagreement_and_partial_evidence(self):
+        rows = [row(0, 10, 100), row(1, 11, 101), row(4, 12, 102), row(5, 13, 103)]
+        pulses = {hour * 3600 + minute * 60: 100
+                  for hour in (2, 3) for minute in range(60)}
+        report = []
+        self.assertEqual(plan_with_native_evidence(rows, pulses, 6000, diagnostics=report), [])
+        self.assertEqual(report[0]["native_minutes"], {"7200": 60, "10800": 60})
+        self.assertEqual(report[0]["native_gap_kwh"], 2)
+        self.assertEqual(report[0]["expected_gap_kwh"], 0)
+        self.assertEqual(report[0]["difference_kwh"], -2)
+        self.assertIn("does not reconcile", report[0]["reason"])
+        del pulses[7200]
+        report = []
+        self.assertEqual(plan_with_native_evidence(rows, pulses, 6000, diagnostics=report), [])
+        self.assertEqual(report[0]["native_minutes"]["7200"], 59)
+        self.assertIn("Incomplete", report[0]["reason"])
+        report = []
+        self.assertEqual(plan_with_native_evidence(rows, pulses, 6000, {7200}, diagnostics=report), [])
+        self.assertIn("Conflicting", report[0]["reason"])
+
     def test_refuse_counter_reset(self):
         self.assertEqual(plan_recoverable_gaps([
             row(0, 10, 100), row(1, 11, 101), row(3, 2, 102),

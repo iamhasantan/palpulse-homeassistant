@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.0.2b4
+
+Beta preview. Stable remains 1.0.1.
+
+### What's Changed
+
+- Consolidate PR #63's audited meter and cost health, persistent recovery activity, bounded Recorder cost confirmation and duplicate-submission safeguards with current main.
+- Include PR #65's historical replay diagnostics, durable native evidence counts and manifest-derived dashboard version/cache key.
+- Explain historical gap refusal reasons, per-hour native minute counts and energy, Recorder state/sum movements, implied missing consumption and the unexplained difference. Keep the existing repair eligibility and backup checks unchanged.
+- Add regression tests for historical diagnostics, cost confirmation and sidebar health.
+
+### Upgrading
+
+Back up Home Assistant including Recorder, update the existing HACS integration to this beta and restart Home Assistant. Keep ESPHome 1.1b3; no NVS reset, meter recreation or history rewrite is required. Historical recovery remains read-only until explicit backup-first confirmation.
+
 ## 1.0.2b3
 
 Beta preview. Not a stable release; real-device validation is required. The previous stable release is 1.0.1.
@@ -15,6 +30,34 @@ Beta preview. Not a stable release; real-device validation is required. The prev
 ### Upgrading
 
 Requires Home Assistant Core 2026.11.1 or newer. Update the ESPHome component to 1.1b1 for targeted replay. Preserve existing meter entries, checkpoints and repair journals. Historical evidence collection is automatic; applying Recorder corrections still requires administrator confirmation and a verified backup. Recovery of measurements absent from the meter buffer or missing from the firmware cumulative counter is not guaranteed.
+
+## 1.0.2b2
+
+### What's Changed
+
+Includes all 1.0.2b1 dashboard and recovery improvements. The live hourly cost writer now waits for Recorder's committed statistic to become visible, using the same bounded read-back schedule as historical recovery (up to 57.85 seconds of scheduled waits after the queue barrier).
+
+- Submit the cost write only once per attempt, then retry reads instead of writes while the row is absent.
+- Confirm the exact hour, cumulative sum and state before advancing the durable cost cursor. Unexpected values stop verification immediately; no conflicting row is overwritten.
+- Preserve the pending journal and existing automatic retry if confirmation times out. Ordinary delayed commits that confirm within the wait are not recorded as failures.
+- Add regression coverage for delayed visibility, conflicting values, invalid rows and restart recovery after timeout.
+
+Home Assistant Core 2026.11.1 or newer is required. Update in place through HACS and restart Home Assistant. No firmware, tariff or historical data changes are required; the previous beta's recovery activity remains available. This is an optional beta, not a stable release.
+
+## 1.0.2b1
+
+### What's Changed
+
+- The Overview now uses the recent settled Recorder audit to report current meter health. Exact counter recoveries remain visible as lifetime totals, rather than leaving a healthy meter marked as having gaps.
+- Cost status distinguishes ongoing retries, current costs, missing mature hours and Recorder conflicts.
+- A persistent per-meter cost recovery activity log keeps the last 50 incidents, including first failure, attempt count, error and resolution time.
+- Recorder confirmation errors now distinguish missing target rows, unexpected rows and mismatched cumulative costs. The existing five-minute retry, durable checkpoint and no-overwrite safeguards remain in place.
+
+### Testing this beta
+
+This is an optional HACS pre-release for testing the dashboard and cost recovery improvements alongside the separate ESPHome BLE authentication trial. Home Assistant Core 2026.11.1 or newer is required. No ESPHome update is required for these Home Assistant changes.
+
+Back up Home Assistant including Recorder, update the existing integration, restart Home Assistant and refresh the browser. Existing meter settings, statistics and recovery journals are retained. The activity log starts with new incidents; it does not reconstruct earlier failures.
 
 ## 1.0.1
 
