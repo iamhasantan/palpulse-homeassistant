@@ -260,6 +260,9 @@ async def async_setup_entry(hass: HomeAssistant, entry) -> bool:
 
 async def async_unload_entry(hass: HomeAssistant, entry) -> bool:
     """Avoid unloading a running migration or losing the active progress UI."""
+    importer = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+    if importer and getattr(importer, "_native_reconcile_running", False):
+        return False
     manager = hass.data.get(f"{DOMAIN}_migration", {}).get(entry.entry_id)
     cost_migration = hass.data.get(f"{DOMAIN}_cost_migration", {}).get(entry.entry_id)
     if cost_migration is not None and cost_migration.busy:
@@ -315,6 +318,10 @@ class PalPulseImporter:
         self._store = Store(hass, STORAGE_VERSION, f"{DOMAIN}_{mac}")
         self._lock = asyncio.Lock()
         self._records: dict[int, Record] = {}
+        self._native_repair = {}
+        self._native_repair_error = None
+        self._native_reconcile_running = False
+        self._native_reconcile_after = 0
         self._historical_pulses: dict[int, int] = {}
         self._historical_conflicts: set[int] = set()
         self._last_range_request = None
@@ -366,6 +373,7 @@ class PalPulseImporter:
             "ack_total": self._ack_total,
             "device_rebase_deadline": self._device_rebase_deadline,
             "device_rebase_count": self._device_rebase_count,
+            "native_repair": self._native_repair,
             "historical_pulses": {str(ts): value for ts, value in self._historical_pulses.items()},
             "historical_conflicts": sorted(self._historical_conflicts),
             "records": {
@@ -376,6 +384,7 @@ class PalPulseImporter:
 
     async def async_load(self) -> None:
         state = await self._store.async_load() or {}
+        self._native_repair = state.get("native_repair") or {}
         self._calibration = state.get("calibration")
         self._baseline_pulses = state.get("baseline_pulses")
         self._last_hour = state.get("last_hour")
@@ -476,6 +485,11 @@ class PalPulseImporter:
             "historical_last_request": self._last_range_request,
             "historical_requested_range": self._historical_requested_range,
             "historical_last_batch": self._last_historical_batch,
+            "native_repair": {key: self._native_repair.get(key) for key in
+                              ("status", "rows_verified", "completed_at", "cost_status", "backup_id")},
+            "native_repair_added_kwh": self._native_repair.get("plan", {}).get("added_kwh"),
+            "native_repair_hours": len(self._native_repair.get("plan", {}).get("changes", [])),
+            "native_repair_error": self._native_repair_error,
             "historical_evidence_minutes": len(self._historical_pulses),
             "historical_evidence_hours": dict(sorted(Counter(ts // HOUR_SECONDS * HOUR_SECONDS for ts in self._historical_pulses).items())),
             "historical_conflict_hours": sorted(self._historical_conflicts),
@@ -512,6 +526,8 @@ class PalPulseImporter:
 
     async def _periodic_retry(self, _now) -> None:
         await self.async_recover_pending()
+        from .native_reconcile_runtime import reconcile
+        await reconcile(self)
         try:
             await self._request_historical_range()
         except Exception as err:
@@ -530,6 +546,8 @@ class PalPulseImporter:
         from .gap_repair_runtime import _read_energy
         from .historical_gap import next_native_range
 
+        if self._native_repair.get("status") in ("prepared", "writing", "verified"):
+            return
         if self._halted or self._last_timestamp is None:
             self._set_historical_status("Importer halted or no imported cursor")
             return
@@ -558,7 +576,9 @@ class PalPulseImporter:
         async with self._lock:
             requested = next_native_range(
                 rows, self._historical_pulses, self._historical_conflicts,
-                checkpoint["buffer_oldest"], min(checkpoint["buffer_newest"], self._last_timestamp),
+                max(checkpoint["buffer_oldest"], ((now - MAX_BACKFILL_AGE + HOUR_SECONDS - 1) // HOUR_SECONDS) * HOUR_SECONDS),
+                min(checkpoint["buffer_newest"], self._last_timestamp),
+                audit_recorded=True,
             )
             if not requested:
                 self._set_historical_status("No missing hour with incomplete evidence inside reported buffer bounds; check per-hour evidence")
@@ -881,6 +901,8 @@ class PalPulseImporter:
         Never bridge a gap using an unadjusted meter total: its delta would
         misattribute missed energy to the first hour after the gap.
         """
+        if self._native_repair.get("status") in ("prepared", "writing", "verified"):
+            return  # Keep live records durable, but never advance a partially corrected tail.
         assert self._calibration is not None
         cutoff = ((now - 120) // HOUR_SECONDS) * HOUR_SECONDS
         candidates = sorted({(ts // HOUR_SECONDS) * HOUR_SECONDS

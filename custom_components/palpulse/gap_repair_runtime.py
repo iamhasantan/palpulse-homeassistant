@@ -85,6 +85,8 @@ async def repair_gap(hass, entry_id: str, gap_start: int) -> dict:
     cost_manager = hass.data.get(f"{DOMAIN}_cost_migration", {}).get(entry_id)
     if importer is None or manager is None:
         raise ValueError("PalPulse meter or backup manager is unavailable")
+    if getattr(importer, "_native_repair", {}).get("status") in ("prepared", "writing", "verified") or getattr(importer, "_native_reconcile_running", False):
+        raise ValueError("Automatic native energy repair is active; review its journal first")
     if manager.busy or (cost_manager is not None and cost_manager.busy):
         raise ValueError("A historical migration is active. Finish it before gap repair")
     if importer.health.get("status") == "Halted":
@@ -105,6 +107,8 @@ async def repair_gap(hass, entry_id: str, gap_start: int) -> dict:
         backup_id = await manager._backup("before exact hourly energy gap repair")
 
     async with importer._lock:
+        if getattr(importer, "_native_repair", {}).get("status") in ("prepared", "writing", "verified"):
+            raise ValueError("Automatic native energy repair is incomplete")
         from .unified_cost_recovery import active_recovery
         if (hass.data.get(f"{DOMAIN}_cost_reconcile_active", {}).get(entry_id)
                 or await active_recovery(hass, importer.mac)):

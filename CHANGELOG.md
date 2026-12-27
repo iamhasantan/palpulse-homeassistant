@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.0.2b5
+
+Beta preview. Stable remains 1.0.1.
+
+### What's Changed
+
+- Automatically audit settled recorded hours as well as missing hours using original ESPHome native minute measurements within the seven-day evidence window.
+- Restore independently proven missing and under-recorded energy, including counter deficits, after a verified Recorder-inclusive backup. Preserve all existing raw meter states and later hourly increments. Missing row states are reconstructed from surrounding native evidence and the following raw anchor; actual consumption is never estimated.
+- Journal original/target Recorder rows and block overlapping live writes while a native repair is incomplete. Verify every batch and resume without double-counting; preserve NVS and ACK cursors.
+- Automatically attempt dated tariff reconciliation after energy recovery, only with full pricing evidence and unchanged unrelated billing-day charges. Defer ambiguous data, conflicting counters, unverified backups and competing journals to review.
+- Display automatic repair progress and cost status in Hourly history.
+
+### Upgrade
+
+Update the existing HACS integration and restart Home Assistant. Keep ESPHome 1.1b3. Automatic reconciliation is enabled for eligible original evidence; configure Recorder-inclusive backups. This beta needs real-device and Recorder validation.
+
 ## 1.0.2b4
 
 Beta preview. Stable remains 1.0.1.

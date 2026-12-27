@@ -538,6 +538,8 @@ class LegacyMigration:
         from .unified_cost_recovery import active_recovery
         data = getattr(self.hass, "data", {})
         importer = data.get(DOMAIN, {}).get(self.entry.entry_id)
+        if importer is not None and (getattr(importer, "_native_repair", {}).get("status") in ("prepared", "writing", "verified") or getattr(importer, "_native_reconcile_running", False)):
+            raise HomeAssistantError("Finish protected native energy reconciliation first")
         if (data.get(f"{DOMAIN}_cost_reconcile_active", {}).get(self.entry.entry_id)
                 or (importer is not None and await active_recovery(self.hass, importer.mac))):
             raise HomeAssistantError("Finish protected monetary recovery before modifying history")

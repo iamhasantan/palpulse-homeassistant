@@ -243,7 +243,7 @@ def plan_with_native_evidence(raw_rows, pulses, calibration, conflicts=(), *, di
     return result
 
 
-def next_native_range(rows, pulses, conflicts, oldest, newest):
+def next_native_range(rows, pulses, conflicts, oldest, newest, *, audit_recorded=False):
     """Pick up to six missing UTC hours still inside the meter buffer."""
     stamps = sorted({int(row["start"]) for row in rows})
     if not oldest or not newest or len(stamps) < 2:
@@ -256,6 +256,17 @@ def next_native_range(rows, pulses, conflicts, oldest, newest):
         and hour + phase >= oldest and hour + 3540 + phase <= newest
         and native_hour_pulses(pulses, hour) is None
     ]
+    if audit_recorded:
+        eligible = {hour for hour in range(stamps[0] + HOUR_SECONDS, stamps[-1] + HOUR_SECONDS, HOUR_SECONDS)
+                    if hour not in conflicts and hour + phase >= oldest
+                    and hour + 3540 + phase <= newest}
+        if candidates:
+            last_gap = candidates[-1]
+            first = max(last_gap - 3 * HOUR_SECONDS, min(eligible))
+            last = min(first + 5 * HOUR_SECONDS, max(eligible))
+            if all(hour in eligible for hour in range(first,last+HOUR_SECONDS,HOUR_SECONDS)):
+                return first,last+HOUR_SECONDS
+        candidates = sorted(hour for hour in eligible if native_hour_pulses(pulses,hour) is None)
     if not candidates:
         return None
     last = first = candidates[-1]
