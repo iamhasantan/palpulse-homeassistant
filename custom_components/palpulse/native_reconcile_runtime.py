@@ -48,8 +48,8 @@ async def _save(importer):
     await importer._store.async_save(importer._snapshot())
     importer._notify_health()
 
-async def _read_index(importer):
-    rows = await _read_energy(importer.hass,importer.statistic_id)
+async def _read_index(importer, start=None):
+    rows = await _read_energy(importer.hass,importer.statistic_id,start=start)
     index = {int(r["start"]):r for r in rows}
     if len(index)!=len(rows):
         raise ValueError("Duplicate Recorder rows; automatic native repair stopped")
@@ -57,7 +57,11 @@ async def _read_index(importer):
 
 async def _verify_and_write(importer, saved):
     plan = saved["plan"]
-    _,index = await _read_index(importer)
+    _,index = await _read_index(importer,plan["prior"])
+    if not same(plan["calibration"],importer._calibration):
+        raise ValueError("Calibration changed after native repair was prepared")
+    if any(int(h) in importer._historical_conflicts for h in plan["verified_native"]):
+        raise ValueError("Native evidence conflicted after the repair was prepared")
     if not matches(index.get(plan["prior"]),plan["anchor"]):
         raise ValueError("Original Recorder repair anchor changed")
     tail = plan["tail"]
@@ -81,7 +85,7 @@ async def _verify_and_write(importer, saved):
         for delay in (0,.1,.25,.5,1,2,4,5,5):
             if delay:
                 await asyncio.sleep(delay)
-            _,checked=await _read_index(importer)
+            _,checked=await _read_index(importer,plan["prior"])
             if all(matches(checked.get(r["start"]),r["new"]) for r in chunk):
                 break
             if any(not (matches(checked.get(r["start"]),r["old"]) or matches(checked.get(r["start"]),r["new"])) for r in chunk):
@@ -90,7 +94,7 @@ async def _verify_and_write(importer, saved):
             raise ValueError("Recorder has not confirmed native repair batch; resume protected journal")
         saved["rows_verified"]=offset+len(chunk)
         await _save(importer)
-    _,final=await _read_index(importer)
+    _,final=await _read_index(importer,plan["prior"])
     if not all(matches(final.get(r["start"]),r["new"]) for r in tail):
         raise ValueError("Native repair final verification failed")
     importer._sum_offset=tail[-1]["new"][1]-importer._accounted_pulses/importer._calibration
@@ -105,8 +109,17 @@ async def _verify_and_write(importer, saved):
     saved["completed_at"]=int(time.time())
     saved["cost_status"]="Pending dated tariff verification"
     importer._status_message=f"Automatically reconciled {len(plan['changes'])} native energy hours"
-    await _save(importer)
+    try:
+        await _save(importer)
+    except BaseException:
+        # A failed/cancelled durable completion must not release live writes.
+        saved["status"]="writing"
+        raise
     _LOGGER.info("PalPulse native energy repair verified: %.9f kWh; backup %s",plan["added_kwh"],saved["backup_id"])
+
+async def _save_cost(importer):
+    async with importer._lock:
+        await _save(importer)
 
 async def _cost(importer,entry,saved):
     """Reprice only with complete evidence and unchanged unrelated charges."""
@@ -120,14 +133,14 @@ async def _cost(importer,entry,saved):
     if writer is None or entry.options.get(CONF_PRICING_MODE,MODE_HOME_ASSISTANT)==MODE_HOME_ASSISTANT:
         saved["cost_status"]="PalPulse custom pricing not enabled"
         saved["cost_days"]=[]
-        await _save(importer)
+        await _save_cost(importer)
         return
     digest=saved.get("cost_digest")
     journal=await Store(hass,1,f"{DOMAIN}_cost_reconcile_{importer.mac}").async_load() or {}
     if digest and journal.get("digest")==digest and journal.get("status")=="complete":
         saved["cost_status"]="Cost reconciliation verified"
         saved["cost_days"]=[]
-        await _save(importer)
+        await _save_cost(importer)
         return
     if await _other_work(hass,entry,importer,cost_digest=digest):
         raise ValueError("Another protected historical repair needs review")
@@ -147,6 +160,8 @@ async def _cost(importer,entry,saved):
         native=saved["plan"]["verified_native"]
         for r in items:
             if r["source"]!="verified":
+                if r["start"] in importer._historical_conflicts:
+                    raise ValueError("Conflicting native evidence prevents automatic cost correction")
                 amount=native.get(str(r["start"]))
                 if amount is None:
                     raw=native_hour_pulses(importer._historical_pulses,r["start"])
@@ -160,11 +175,11 @@ async def _cost(importer,entry,saved):
             original=old
         saved["cost_digest"]=plan["digest"]
         saved["cost_status"]="Applying verified dated tariff plan"
-        await _save(importer)
+        await _save_cost(importer)
         result=await apply_cost_reconciliation(hass,entry,min(days),end_day,plan["digest"])
     saved["cost_status"]="Cost reconciliation verified" if result.get("applied") else "Costs already match"
     saved["cost_days"]=[]
-    await _save(importer)
+    await _save_cost(importer)
 
 async def reconcile(importer):
     """One automatic job per meter; no overlapping repair or destructive reset."""
@@ -188,7 +203,7 @@ async def reconcile(importer):
                 await _cost(importer,entry,saved)
             except Exception as err:
                 saved["cost_status"]=f"Cost correction deferred: {err}"[:300]
-                await _save(importer)
+                await _save_cost(importer)
             return
         if await _other_work(hass,entry,importer):
             return

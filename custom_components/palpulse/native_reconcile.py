@@ -117,7 +117,7 @@ def build_native_plan(rows, pulses, calibration, conflicts, last_hour, last_tota
         targets.append({"start":h,"old":pair(row),"new":target})
     if len(targets)>168 or any(not all(math.isfinite(x) for x in t["new"]) for t in targets):
         return None
-    return {"prior":prior,"anchor":pair(by[prior]),"tail":targets,
+    return {"prior":prior,"anchor":pair(by[prior]),"tail":targets,"calibration":calibration,
             "changes":[{"start":h,**repairs[h]} for h in sorted(repairs)],
             "verified_native":{str(h):v for h,v in proven.items()},
             "added_kwh":sum(x["add"] for x in repairs.values())}

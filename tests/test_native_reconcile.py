@@ -45,3 +45,71 @@ class NativeReconciliationTests(unittest.TestCase):
         r=[{"start":BASE+i*H} for i in range(7)]
         self.assertIsNone(next_native_range(r,{},(),BASE,BASE+7*H))
         self.assertEqual(next_native_range(r,{},(),BASE,BASE+7*H,audit_recorded=True),(BASE+H,BASE+7*H))
+
+
+from copy import deepcopy
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+from custom_components.palpulse import native_reconcile_runtime as runtime
+
+class NativeRuntimeTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        scenario=NativeReconciliationTests()
+        scenario.setUp()
+        self.plan=scenario.plan()
+        self.rows={r["start"]:dict(r) for r in scenario.rows}
+        self.saved={"status":"prepared","backup_id":"verified-backup","plan":self.plan}
+        self.hass=SimpleNamespace(config=SimpleNamespace(time_zone="Australia/Melbourne"))
+        self.importer=test_importer.palpulse.PalPulseImporter(self.hass,test_importer.MAC)
+        self.importer._calibration=CAL
+        self.importer._last_hour=BASE+6*H
+        self.importer._last_total=round(self.rows[BASE+6*H]["state"]*CAL)
+        self.importer._accounted_pulses=12345
+        self.importer._ack_timestamp=BASE+7*H
+        self.importer._gap_count=2
+        self.importer._native_repair=self.saved
+        self.persisted=[]
+        async def save(value):
+            self.persisted.append(deepcopy(value))
+        self.importer._store.async_save=save
+        async def read(*args,**kwargs):
+            return [dict(r) for r in self.rows.values()]
+        async def write(values):
+            for r in values:
+                stamp=int(r["start"].timestamp())
+                self.rows[stamp]={"start":stamp,"state":r["state"],"sum":r["sum"]}
+        self.importer._import=AsyncMock(side_effect=write)
+        self.patch_read=patch.object(runtime,"_read_energy",side_effect=read)
+        self.patch_read.start()
+        self.addCleanup(self.patch_read.stop)
+    async def test_resume_after_partially_written_rows(self):
+        target=self.plan["tail"][0]
+        self.rows[target["start"]]={"start":target["start"],"state":target["new"][0],"sum":target["new"][1]}
+        old_total=self.importer._last_total
+        old_ack=self.importer._ack_timestamp
+        await runtime._verify_and_write(self.importer,self.saved)
+        self.assertEqual(self.saved["status"],"complete")
+        self.assertEqual(self.importer._gap_count,0)
+        self.assertEqual(self.importer._last_total,old_total)
+        self.assertEqual(self.importer._ack_timestamp,old_ack)
+        self.assertAlmostEqual(self.importer._sum_offset,self.plan["tail"][-1]["new"][1]-12345/CAL)
+        writes=self.importer._import.call_args.args[0]
+        self.assertNotIn(target["start"],[int(r["start"].timestamp()) for r in writes])
+        self.assertEqual(self.persisted[-1]["native_repair"]["status"],"complete")
+        self.importer._import.reset_mock()
+        await runtime._verify_and_write(self.importer,self.saved)
+        self.importer._import.assert_not_called()
+        self.assertEqual(self.importer._gap_count,0)
+    async def test_unexpected_row_blocks_all_writes(self):
+        self.rows[BASE+4*H]["sum"]+=.1
+        with self.assertRaisesRegex(ValueError,"Unexpected Recorder energy"):
+            await runtime._verify_and_write(self.importer,self.saved)
+        self.importer._import.assert_not_called()
+    async def test_conflicting_native_after_preparation_blocks_all_writes(self):
+        self.importer._historical_conflicts.add(BASE+2*H)
+        with self.assertRaisesRegex(ValueError,"conflicted"):
+            await runtime._verify_and_write(self.importer,self.saved)
+        self.importer._import.assert_not_called()
+    async def test_live_drain_does_not_advance_pending_tail(self):
+        await self.importer._drain(BASE+10*H)
+        self.importer._import.assert_not_called()

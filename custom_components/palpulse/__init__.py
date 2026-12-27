@@ -577,11 +577,11 @@ class PalPulseImporter:
             requested = next_native_range(
                 rows, self._historical_pulses, self._historical_conflicts,
                 max(checkpoint["buffer_oldest"], ((now - MAX_BACKFILL_AGE + HOUR_SECONDS - 1) // HOUR_SECONDS) * HOUR_SECONDS),
-                min(checkpoint["buffer_newest"], self._last_timestamp),
+                min(checkpoint["buffer_newest"], self._last_timestamp, now - 2 * HOUR_SECONDS - RECOVERY_GRACE_SECONDS),
                 audit_recorded=True,
             )
             if not requested:
-                self._set_historical_status("No missing hour with incomplete evidence inside reported buffer bounds; check per-hour evidence")
+                self._set_historical_status("No eligible settled hour with incomplete native evidence; checking Recorder reconciliation")
                 return
             if requested[1] > checkpoint["ack_timestamp"]:
                 self._set_historical_status("Historical range extends beyond ACK cursor")

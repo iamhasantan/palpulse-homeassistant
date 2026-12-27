@@ -26,9 +26,9 @@ def _matches(a, b):
     return math.isclose(float(a), float(b), abs_tol=1e-5, rel_tol=0)
 
 
-async def _read_energy(hass, statistic_id: str) -> list[dict]:
-    end = int(time.time()) // HOUR * HOUR + HOUR
-    start = end - WINDOW
+async def _read_energy(hass, statistic_id: str, *, start=None, end=None) -> list[dict]:
+    end = int(time.time()) // HOUR * HOUR + HOUR if end is None else end
+    start = end - WINDOW if start is None else start
 
     def read():
         return statistics_during_period(
