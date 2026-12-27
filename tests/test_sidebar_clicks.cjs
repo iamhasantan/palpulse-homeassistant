@@ -86,6 +86,20 @@ vm.runInNewContext(fs.readFileSync(frontendPath, "utf8"), sandbox, {
 });
 const Panel = registrations.get("palpulse-control-centre");
 assert.ok(Panel, "sidebar must register its web component");
+const healthPanel = new Panel();
+const healthyAudit = {status:"healthy", checked_hours:69, missing_energy_count:0, missing_cost_count:0};
+assert.equal(healthPanel.meterHealth({status:"Active With Gaps", sparse_recovered_hours:29}, healthyAudit), "Healthy");
+assert.equal(healthPanel.meterHealth({status:"Active"}, {...healthyAudit, missing_energy_count:1}), "Active With Gaps");
+assert.equal(healthPanel.meterHealth({status:"No Events"}, healthyAudit), "No Events");
+assert.equal(healthPanel.meterHealth({status:"Recorder Error"}, healthyAudit), "Recorder Error");
+assert.notEqual(healthPanel.meterHealth({status:"Active With Gaps"}, {status:"unavailable"}), "Healthy");
+const currentCost = {enabled:true, last_costed_hour:1794420000, energy_to_cost_lag_hours:0};
+assert.equal(healthPanel.costHealth(currentCost, healthyAudit), "Up to date");
+assert.equal(healthPanel.costHealth({...currentCost, pending_cost_hours:1, last_error:"not visible"}, healthyAudit), "Recovering");
+assert.equal(healthPanel.costHealth({...currentCost, recorder_conflict:{}}, healthyAudit), "Needs attention");
+assert.equal(healthPanel.costHealth({...currentCost, enabled:false}, healthyAudit), "Not configured");
+assert.match(healthPanel.recoveryActivity({recovery_activity:[{hour:1794420000, outcome:"recovered", attempts:2, last_error:"<test>"}]}), /Recovered/);
+assert.match(healthPanel.recoveryActivity({recovery_activity:[{hour:1794420000, outcome:"recovered", attempts:2, last_error:"<test>"}]}), /&lt;test&gt;/);
 
 const energy = "palpulse:powerpal_d8a5d6d91964_energy";
 const cost = "palpulse:powerpal_d8a5d6d91964_cost";

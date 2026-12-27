@@ -151,7 +151,7 @@ def native_hour_pulses(pulses: Mapping[int, int], start: int) -> tuple[int, int]
     return phase, sum(value for _, value in samples)
 
 
-def plan_with_native_evidence(raw_rows, pulses, calibration, conflicts=()) -> list[GapRepairPlan]:
+def plan_with_native_evidence(raw_rows, pulses, calibration, conflicts=(), *, diagnostics=None) -> list[GapRepairPlan]:
     """Prove whole gap blocks, then offer their newest hour first.
 
     Restoring backwards lets the existing one-hour backup journal shift later
@@ -161,6 +161,8 @@ def plan_with_native_evidence(raw_rows, pulses, calibration, conflicts=()) -> li
     """
     rows = sorted(raw_rows, key=lambda item: int(item["start"]))
     if len({int(row["start"]) for row in rows}) != len(rows):
+        if diagnostics is not None:
+            diagnostics.append({"reason": "Duplicate Recorder hour rows", "hours": []})
         return []
     conflicts = set(conflicts)
     ordinary = {p.gap_start: p for p in plan_recoverable_gaps(rows)}
@@ -170,7 +172,17 @@ def plan_with_native_evidence(raw_rows, pulses, calibration, conflicts=()) -> li
         if finish - start <= HOUR_SECONDS or (finish - start) % HOUR_SECONDS:
             continue
         hours = list(range(start + HOUR_SECONDS, finish, HOUR_SECONDS))
+        report = {"hours": hours, "prior_start": start, "following_start": finish,
+                  "native_minutes": {str(hour): 0 for hour in hours},
+                  "reason": "Not evaluated"}
+        if diagnostics is not None:
+            diagnostics.append(report)
+        for stamp in pulses:
+            key = str(stamp // HOUR_SECONDS * HOUR_SECONDS)
+            if key in report["native_minutes"]:
+                report["native_minutes"][key] += 1
         if any(hour in conflicts for hour in hours):
+            report["reason"] = "Conflicting native pulse evidence"
             continue
         values = [native_hour_pulses(pulses, hour) for hour in hours]
         if not all(value is not None for value in values):
@@ -178,32 +190,49 @@ def plan_with_native_evidence(raw_rows, pulses, calibration, conflicts=()) -> li
             # there is no complete native evidence contradicting it.
             if len(hours) == 1 and hours[0] in ordinary:
                 result.append(ordinary[hours[0]])
+                report["reason"] = "Eligible from isolated Recorder counter evidence"
+            else:
+                report["reason"] = "Incomplete or invalid original native minute evidence"
             continue
         if calibration is None or not math.isfinite(calibration) or calibration <= 0:
+            report["reason"] = "Missing or invalid pulse calibration"
             continue
-        if len({value[0] for value in values}) != 1 or i == 0 or i + 2 >= len(rows):
+        if len({value[0] for value in values}) != 1:
+            report["reason"] = "Native minute timestamp phases differ"
             continue
-        if int(rows[i - 1]["start"]) != start - HOUR_SECONDS or int(rows[i + 2]["start"]) != finish + HOUR_SECONDS:
+        if i == 0 or i + 2 >= len(rows) or int(rows[i - 1]["start"]) != start - HOUR_SECONDS or int(rows[i + 2]["start"]) != finish + HOUR_SECONDS:
+            report["reason"] = "Missing adjacent Recorder verification anchors"
             continue
         try:
             prev_state, prev_sum = float(prior["state"]), float(prior["sum"])
             next_state, next_sum = float(following["state"]), float(following["sum"])
             imported_next = next_sum - prev_sum
             amounts = [value[1] / calibration for value in values]
+            measurements = {"native_gap_kwh": sum(amounts),
+                            "recorder_state_delta_kwh": next_state - prev_state,
+                            "recorder_sum_delta_kwh": imported_next,
+                            "expected_gap_kwh": next_state - prev_state - imported_next,
+                            "difference_kwh": next_state - prev_state - imported_next - sum(amounts)}
+            report.update({key: value for key, value in measurements.items() if math.isfinite(value)})
+            report["native_hour_kwh"] = {str(hour): amount for hour, amount in zip(hours, amounts) if math.isfinite(amount)}
             # Verify ordinary counter movement on both sides of the block.
             neighbors = [(rows[i - 1], prior), (following, rows[i + 2])]
             if any(not math.isclose(float(b["state"]) - float(a["state"]),
                                    float(b["sum"]) - float(a["sum"]),
                                    abs_tol=TOLERANCE_KWH, rel_tol=0)
                    or float(b["state"]) < float(a["state"]) for a, b in neighbors):
+                report["reason"] = "Adjacent Recorder state and sum movements disagree"
                 continue
         except (KeyError, TypeError, ValueError, OverflowError):
+            report["reason"] = "Invalid Recorder anchor values"
             continue
         if (not all(map(math.isfinite, [prev_state, prev_sum, next_state, next_sum, imported_next, *amounts]))
                 or imported_next < 0 or any(not 0 <= amount <= MAX_SINGLE_HOUR_KWH for amount in amounts)
                 or not math.isclose(next_state - prev_state, imported_next + sum(amounts),
                                     abs_tol=TOLERANCE_KWH, rel_tol=0)):
+            report["reason"] = "Native gap energy does not reconcile with Recorder counters or values are invalid"
             continue
+        report["reason"] = "Eligible: complete native evidence and matching Recorder counters"
         amount = amounts[-1]
         result.append(GapRepairPlan(
             gap_start=hours[-1], prior_start=start, following_start=finish,
