@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.0.2b6
+
+Beta preview. Stable remains 1.0.1.
+
+### What's Changed
+
+- Correct the pricing constants import in automatic post-energy-repair cost reconciliation.
+- Retry existing completed b5 energy repairs' pending cost work without repeating or discarding the energy repair, backup, or journal.
+- Exercise the actual automatic cost worker in regression tests, including disabled pricing and mismatched native evidence.
+
+### Upgrade
+
+Update the HACS integration and restart Home Assistant. Existing repaired energy and pending cost dates remain intact. Cost correction still requires verified dated tariff inputs, original evidence and a verified backup. Keep ESPHome 1.1b3.
+
 ## 1.0.2b5
 
 Beta preview. Stable remains 1.0.1.
