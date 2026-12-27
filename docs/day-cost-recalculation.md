@@ -2,7 +2,7 @@
 
 PalPulse can preview and recalculate **one completed local billing day**, using the tariff version effective on that date and the original Home Assistant Recorder energy statistics.
 
-This tool is intended for days with incorrect or missing monetary statistics where earlier individual-hour repair could not safely establish whether the daily supply charge had already been billed.
+In 1.0.2b7 this is the explicitly confirmed manual full-day tool, separate from automatic native energy and associated cost recovery. Check Historical replay diagnostics first; a completed native repair can have a pending monetary correction. This tool is intended for days with incorrect or missing monetary statistics where earlier individual-hour repair could not safely establish whether the daily supply charge had already been billed.
 
 ## Where to find it
 
@@ -33,6 +33,6 @@ The existing cost-reconciliation worker checks all original rows against their s
 - A source tariff that changed without a recorded effective date cannot be reconstructed.
 - The tool only edits PalPulse's own monetary statistic. It does not edit the energy statistic, raw Powerpal measurements or ESP32 NVS state.
 - A correction changes historical cost totals and therefore Home Assistant's reported electricity cost. Review the preview and verify it against your actual retailer tariff and bill.
-- No automated rewrite is attempted merely because an audit reports missing monetary hours. Day recalculation requires explicit administrator confirmation and a successful backup.
+- This full-day tool requires explicit administrator confirmation and a successful backup. Separate automatic cost recovery may handle independently proven gaps and native energy corrections. It does not relax the stricter full-day preview requirements.
 
 If a previous historical correction is incomplete, finish or resume that saved journal before approving another day.
