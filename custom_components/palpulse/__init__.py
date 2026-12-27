@@ -523,6 +523,10 @@ class PalPulseImporter:
                 self.hass, self._periodic_retry, timedelta(minutes=5),
             )
         await self.async_recover_pending()
+        # The same bounded worker is used at startup and during normal retries.
+        # It does not write until its full plan and backup have verified.
+        from .native_reconcile_runtime import reconcile
+        await reconcile(self)
 
     async def _periodic_retry(self, _now) -> None:
         await self.async_recover_pending()

@@ -105,6 +105,7 @@ async def _verify_and_write(importer, saved):
     zone=ZoneInfo(importer.hass.config.time_zone)
     days={datetime.fromtimestamp(r["start"],timezone.utc).astimezone(zone).date().isoformat() for r in plan["changes"]}
     saved["cost_days"]=sorted(set(saved.get("cost_days",[]))|days)
+    saved["cost_native"]={**saved.get("cost_native",{}),**plan["verified_native"]}
     saved["status"]="complete"
     saved["completed_at"]=int(time.time())
     saved["cost_status"]="Pending dated tariff verification"
@@ -130,11 +131,13 @@ async def _cost(importer,entry,saved):
     if not days:
         return
     writer=hass.data.get(f"{DOMAIN}_cost",{}).get(entry.entry_id)
-    if writer is None or entry.options.get(CONF_PRICING_MODE,MODE_HOME_ASSISTANT)==MODE_HOME_ASSISTANT:
+    if entry.options.get(CONF_PRICING_MODE,MODE_HOME_ASSISTANT)==MODE_HOME_ASSISTANT:
         saved["cost_status"]="PalPulse custom pricing not enabled"
         saved["cost_days"]=[]
         await _save_cost(importer)
         return
+    if writer is None:
+        raise ValueError("Custom cost recorder not ready")
     digest=saved.get("cost_digest")
     journal=await Store(hass,1,f"{DOMAIN}_cost_reconcile_{importer.mac}").async_load() or {}
     if digest and journal.get("digest")==digest and journal.get("status")=="complete":
@@ -157,7 +160,7 @@ async def _cost(importer,entry,saved):
                 or plan["anchor_utc"]!=plan["start_utc"]-3600):
             raise ValueError("Cost reconciliation requires complete dated tariff and energy evidence")
         original=plan["anchor_sum"]
-        native=saved["plan"]["verified_native"]
+        native=saved.get("cost_native",saved["plan"]["verified_native"])
         for r in items:
             if r["source"]!="verified":
                 if r["start"] in importer._historical_conflicts:
@@ -204,7 +207,8 @@ async def reconcile(importer):
             except Exception as err:
                 saved["cost_status"]=f"Cost correction deferred: {err}"[:300]
                 await _save_cost(importer)
-            return
+            # An unpriceable day is not permission to block later independent
+            # energy recovery. An incomplete monetary journal still blocks below.
         if await _other_work(hass,entry,importer):
             return
         manager=hass.data.get(f"{DOMAIN}_migration",{}).get(entry.entry_id)
@@ -235,10 +239,18 @@ async def reconcile(importer):
                     raise ValueError("Recorder or native evidence advanced during backup; retry fresh")
                 if saved:
                     await Store(hass,1,f"{DOMAIN}_native_archive_{importer.mac}_{saved.get('completed_at',0)}").async_save(saved)
-                saved={"status":"prepared","backup_id":backup_id,"plan":plan,"rows_verified":0}
+                pending_days=list(saved.get("cost_days",[]))
+                cost_native=dict(saved.get("cost_native",{})) if pending_days else {}
+                saved={"status":"prepared","backup_id":backup_id,"plan":plan,"rows_verified":0,
+                       "cost_days":pending_days,"cost_native":cost_native}
                 importer._native_repair=saved
                 await _save(importer)
             await _verify_and_write(importer,saved)
+        try:
+            await _cost(importer,entry,saved)
+        except Exception as err:
+            saved["cost_status"]=f"Cost correction deferred: {err}"[:300]
+            await _save_cost(importer)
     except Exception as err:
         importer._native_repair_error=f"{type(err).__name__}: {err}"[:300]
         importer._notify_health()

@@ -113,3 +113,43 @@ class NativeRuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def test_live_drain_does_not_advance_pending_tail(self):
         await self.importer._drain(BASE+10*H)
         self.importer._import.assert_not_called()
+
+    async def test_backup_failure_never_prepares_or_writes(self):
+        self.importer._native_repair={}
+        self.importer._historical_pulses={}
+        scenario=NativeReconciliationTests()
+        scenario.setUp()
+        self.importer._historical_pulses=scenario.pulses
+        entry=SimpleNamespace(entry_id="meter",options={})
+        manager=SimpleNamespace(_backup=AsyncMock(side_effect=ValueError("No Recorder backup")),
+                                _verify_prior_backup=AsyncMock())
+        self.hass.config_entries=SimpleNamespace(async_get_entry=lambda key:entry)
+        self.hass.data={"palpulse":{"meter":self.importer},"palpulse_migration":{"meter":manager}}
+        with patch.object(runtime,"_other_work",AsyncMock(return_value=False)):
+            await runtime.reconcile(self.importer)
+        manager._backup.assert_awaited_once()
+        manager._verify_prior_backup.assert_not_awaited()
+        self.importer._import.assert_not_called()
+        self.assertEqual(self.importer._native_repair,{})
+        self.assertIn("No Recorder backup",self.importer._native_repair_error)
+    async def test_automatic_recovery_gates_writes_on_verified_backup(self):
+        scenario=NativeReconciliationTests()
+        scenario.setUp()
+        self.importer._native_repair={}
+        self.importer._historical_pulses=scenario.pulses
+        entry=SimpleNamespace(entry_id="meter",options={})
+        manager=SimpleNamespace(_backup=AsyncMock(return_value="backup"),
+                                _verify_prior_backup=AsyncMock())
+        self.hass.config_entries=SimpleNamespace(async_get_entry=lambda key:entry)
+        self.hass.data={"palpulse":{"meter":self.importer},"palpulse_migration":{"meter":manager}}
+        original=self.importer._import.side_effect
+        async def write(rows):
+            manager._verify_prior_backup.assert_awaited_once_with("backup")
+            self.assertIn(self.persisted[-1]["native_repair"]["status"],("prepared","writing"))
+            await original(rows)
+        self.importer._import.side_effect=write
+        with patch.object(runtime,"_other_work",AsyncMock(return_value=False)), patch.object(runtime,"_cost",AsyncMock()):
+            await runtime.reconcile(self.importer)
+        self.assertEqual(self.importer._native_repair["status"],"complete")
+        self.assertAlmostEqual(self.importer._native_repair["plan"]["added_kwh"],1.8684375)
+        self.assertEqual(self.importer._native_repair["backup_id"],"backup")
