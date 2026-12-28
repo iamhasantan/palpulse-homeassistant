@@ -245,11 +245,19 @@ async def ws_panel_info(hass, connection, msg) -> None:
             item["energy_gap_previews"] = await preview_gaps(
                 hass, importer, diagnostics=item["energy_gap_diagnostics"],
             )
+            from .gap_repair_runtime import _read_energy
+            from .native_reconcile import build_native_plan
+            item["allocation_diagnostics"] = []
+            rows = await _read_energy(hass, importer.statistic_id)
+            build_native_plan(rows, importer._historical_pulses, importer._calibration,
+                              importer._historical_conflicts, importer._last_hour,
+                              importer._last_total, diagnostics=item["allocation_diagnostics"])
             item["energy_gap_scan_error"] = None
         except Exception as err:
             _LOGGER.warning("PalPulse historical gap preview unavailable: %s", err)
             item["energy_gap_previews"] = []
             item["energy_gap_diagnostics"] = []
+            item["allocation_diagnostics"] = []
             item["energy_gap_scan_error"] = type(err).__name__
         item["replay_service"] = action
         item["replay_available"] = enabled

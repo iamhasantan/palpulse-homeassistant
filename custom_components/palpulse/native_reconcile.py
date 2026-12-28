@@ -1,4 +1,4 @@
-"""Plan measured historical corrections without changing existing raw states."""
+"""Plan measured historical corrections, including total-preserving allocation repairs."""
 from __future__ import annotations
 
 import math
@@ -25,9 +25,10 @@ def matches(row, expected):
     except (KeyError, ValueError, TypeError, OverflowError):
         return False
 
-def build_native_plan(rows, pulses, calibration, conflicts, last_hour, last_total):
+def build_native_plan(rows, pulses, calibration, conflicts, last_hour, last_total, *, diagnostics=None):
     """Require complete native spans and two coherent native anchor hours.
-    Never decrease existing consumption or move raw firmware counters.
+    Signed corrections are allowed only for a closed, pulse-conserving block.
+    Existing raw states and the live firmware cursor are never modified.
     Missing raw states are reconstructed backwards from the following
     measured anchor; they are not independent historical counter readings.
     """
@@ -69,12 +70,73 @@ def build_native_plan(rows, pulses, calibration, conflicts, last_hour, last_tota
             sa,sb = pair(by[a]),pair(by[b])
             if same(sb[1]-sa[1],native[b][1]) and same(sb[0]-sa[0],native[b][1]):
                 anchors.add(b)
+    blocked = set()
+    # Inspect each contiguous native run as a whole before planning additions.
+    # Matching hours may occur BETWEEN a misplaced debit and credit, so do
+    # not split a redistribution at an intermediate matching hour.
+    for run in sorted(set(runs.values())):
+        matches_in_run = sorted(set(run) & anchors)
+        over = set()
+        for a,b in zip(stamps,stamps[1:]):
+            if b in run and float(by[b]["sum"])-float(by[a]["sum"]) > native[b][1]+TOL:
+                over.add(b)
+        if not over:
+            continue
+        # Do not add any undercount in an evidence run that also contains
+        # an unresolved excess, even if it has intermediate matching hours.
+        blocked.update(run)
+        if len(matches_in_run)<2:
+            if diagnostics is not None:
+                diagnostics.append({"hours":sorted(over),"reason":"Over-recorded hour lacks matching native anchors; waiting for evidence"})
+            continue
+        mismatches=[h for h in run if h not in anchors]
+        left=max((h for h in matches_in_run if h<min(mismatches)),default=None)
+        right=min((h for h in matches_in_run if h>max(mismatches)),default=None)
+        block=list(range(left+HOUR,right,HOUR)) if left is not None and right is not None else []
+        if (not block or not over.issubset(block) or len(block)>24
+                or any(h not in by or h not in native for h in block)):
+            if diagnostics is not None:
+                diagnostics.append({"hours":sorted(over),"reason":"Over-recorded hours lack a bounded, closed matching native interval"})
+            continue
+        diffs=[]
+        for h in block:
+            a,b=pair(by[h-HOUR]),pair(by[h])
+            old=b[1]-a[1]
+            actual=native[h][1]
+            diffs.append((h,actual,old,actual-old,b[0]))
+        lo,hi=pair(by[left]),pair(by[block[-1]])
+        total=sum(x[1] for x in diffs)
+        if (any(not 0 <= x[2] <= 100 for x in diffs)
+                or not any(x[3]>TOL for x in diffs)
+                or not any(x[3]<-TOL for x in diffs)
+                or not same(hi[0]-lo[0],total)
+                or not same(hi[1]-lo[1],total)
+                or not same(sum(x[3] for x in diffs),0)):
+            if diagnostics is not None:
+                diagnostics.append({"hours":block,"reason":"Over-recorded and under-recorded hours do not form a verified total-preserving interval",
+                                    "native_hour_kwh":{str(h):actual for h,actual,_,_,_ in diffs},
+                                    "recorded_hour_kwh":{str(h):old for h,_,old,_,_ in diffs}})
+            continue
+        for h,actual,old,delta,state in diffs:
+            if not same(delta,0):
+                repairs[h]={"kwh":actual,"add":delta,"state":state,
+                            "missing":False,"kind":"redistribution","old_kwh":old}
+        for h in run:
+            proven[h]=native[h][1]
+        if diagnostics is not None:
+            diagnostics.append({"hours":block,"reason":"Eligible: original native minute evidence proves total-preserving hourly redistribution",
+                                "native_hour_kwh":{str(h):actual for h,actual,_,_,_ in diffs},
+                                "recorded_hour_kwh":{str(h):old for h,_,old,_,_ in diffs}})
     for a,b in zip(stamps,stamps[1:]):
         hours = list(range(a+HOUR,b+1,HOUR))
-        if not hours or len(hours)>24 or any(h not in native for h in hours):
+        if not hours or len(hours)>24 or any(h not in native or h in blocked for h in hours):
             continue
         evidence_run = runs.get(b,())
-        if len(set(evidence_run) & anchors)<2 or not all(h in evidence_run for h in hours):
+        if (not all(h in evidence_run for h in hours)
+                or not any(h<=a for h in set(evidence_run)&anchors)
+                or not any(h>b for h in set(evidence_run)&anchors)):
+            # Without following original evidence, an undercount might be
+            # compensated by a later overcount not yet retrieved.
             continue
         before,after = pair(by[a]),pair(by[b])
         old = after[1]-before[1]
@@ -108,6 +170,8 @@ def build_native_plan(rows, pulses, calibration, conflicts, last_hour, last_tota
         item = repairs.get(h)
         if item:
             shift += item["add"]
+            if same(shift,0):
+                shift = 0.0
         if row is None:
             running += item["kwh"]
             target = [item["state"],running]
@@ -115,9 +179,12 @@ def build_native_plan(rows, pulses, calibration, conflicts, last_hour, last_tota
             running = float(row["sum"])+shift
             target = [float(row["state"]),running]
         targets.append({"start":h,"old":pair(row),"new":target})
-    if len(targets)>168 or any(not all(math.isfinite(x) for x in t["new"]) for t in targets):
+    if (len(targets)>168 or any(not all(math.isfinite(x) for x in t["new"]) for t in targets)
+            or any(b<a-TOL for a,b in zip([float(by[prior]["sum"])]+[t["new"][1] for t in targets[:-1]],
+                                          [t["new"][1] for t in targets]))):
         return None
     return {"prior":prior,"anchor":pair(by[prior]),"tail":targets,"calibration":calibration,
             "changes":[{"start":h,**repairs[h]} for h in sorted(repairs)],
             "verified_native":{str(h):v for h,v in proven.items()},
-            "added_kwh":sum(x["add"] for x in repairs.values())}
+            "added_kwh":sum(x["add"] for x in repairs.values() if x.get("kind")!="redistribution"),
+            "redistributed_kwh":sum(x["add"] for x in repairs.values() if x.get("kind")=="redistribution" and x["add"]>0)}

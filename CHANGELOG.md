@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.2b11
+
+Beta. Automatic evidence-based hourly allocation reconciliation.
+
+### What's Changed
+
+- Recognize already-recorded overcounts and undercounts in contiguous native evidence, rather than only adding missing consumption.
+- Automatically redistribute energy between hours only when complete original minute measurements, matching native anchor hours on both sides, cumulative raw and Recorder totals, and the live cursor agree across a closed interval. Preserve total energy and existing raw states. No inferred wall-clock offsets or device-based estimates.
+- Defer additions when following native evidence is missing or an unresolved overcount may compensate an undercount. Refuse ambiguous, incomplete, conflicting or non-conserving intervals.
+- Use the existing coalesced backup-first and resumable journal worker, with dated cost reconciliation after signed energy changes. Report redistributed energy separately from newly recovered energy in Recovery and Debug.
+- Keep ESPHome 1.1, calibration, ACK/NVS and backup retention unchanged. A systematic error in the original Powerpal clock requires independent timestamp evidence; this release cannot infer it from appliance consumption.
+
 ## 1.0.2b10
 
 Beta for stable-release acceptance testing. Green visual redesign and read-only overview analytics.
