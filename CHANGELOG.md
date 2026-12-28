@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.2b8
+
+Beta for stable-release acceptance testing. No backup retention or deletion policy changes.
+
+### What's Changed
+
+- Group newly discovered native discrepancies for 30 minutes of stable evidence, with a two-hour maximum collection window. Continue the existing incremental audit and resume incomplete protected repairs without waiting for a new collection window.
+- Freeze automatic repair inputs with existing per-meter importer and cost-writer locks before backup creation, avoiding stale plans caused by routine live tail advancement. Preserve existing backup verification and original/target comparisons.
+- Keep later priced jobs durable while a native-owned monetary journal is incomplete; resume its frozen tail before draining later jobs. Read back cost repair batches with bounded retries rather than treating delayed Recorder visibility as a failed write.
+- Persist retry backoff for unchanged failures; independently changed repair evidence can qualify for another attempt. Retain the latest 50 activity records with actual affected hours, missing/undercount classification, measured energy, cost correction where known, reasons and backup references.
+- No changes to ESP32 NVS, ACK protocol, backup retention or automatic deletion. Real Recorder acceptance testing remains required.
+
 ## 1.0.2b7
 
 **Consolidated beta for stable-release acceptance testing.** This release includes the functionality and fixes from the initial development builds, 1.0.1 and every 1.0.2 beta through b6. Runtime functionality is unchanged from b6. This is the sole supported release for this testing round, not a stable release. Previous GitHub releases have been superseded.

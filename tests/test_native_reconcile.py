@@ -125,7 +125,7 @@ class NativeRuntimeTests(unittest.IsolatedAsyncioTestCase):
                                 _verify_prior_backup=AsyncMock())
         self.hass.config_entries=SimpleNamespace(async_get_entry=lambda key:entry)
         self.hass.data={"palpulse":{"meter":self.importer},"palpulse_migration":{"meter":manager}}
-        with patch.object(runtime,"_other_work",AsyncMock(return_value=False)):
+        with patch.object(runtime,"_other_work",AsyncMock(return_value=False)), patch.object(runtime,"collection_ready",return_value=True):
             await runtime.reconcile(self.importer)
         manager._backup.assert_awaited_once()
         manager._verify_prior_backup.assert_not_awaited()
@@ -148,7 +148,7 @@ class NativeRuntimeTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(self.persisted[-1]["native_repair"]["status"],("prepared","writing"))
             await original(rows)
         self.importer._import.side_effect=write
-        with patch.object(runtime,"_other_work",AsyncMock(return_value=False)), patch.object(runtime,"_cost",AsyncMock()):
+        with patch.object(runtime,"_other_work",AsyncMock(return_value=False)), patch.object(runtime,"_cost",AsyncMock()), patch.object(runtime,"collection_ready",return_value=True):
             await runtime.reconcile(self.importer)
         self.assertEqual(self.importer._native_repair["status"],"complete")
         self.assertAlmostEqual(self.importer._native_repair["plan"]["added_kwh"],1.8684375)
@@ -175,7 +175,7 @@ class NativeRuntimeTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(runtime,"_other_work",AsyncMock(return_value=False)), patch.object(cost_runtime,"preview_cost_reconciliation",AsyncMock(return_value=plan)) as preview, patch.object(cost_runtime,"apply_cost_reconciliation",AsyncMock(return_value={"applied":True})) as apply:
             await runtime.reconcile(self.importer)
         preview.assert_awaited_once()
-        apply.assert_awaited_once_with(self.hass,entry,"2026-12-25",datetime.now(ZoneInfo("Australia/Melbourne")).date().isoformat(),"a"*64)
+        apply.assert_awaited_once_with(self.hass,entry,"2026-12-25",datetime.now(ZoneInfo("Australia/Melbourne")).date().isoformat(),"a"*64,automatic_native=True,automatic_end_utc=start+H)
         self.importer._import.assert_not_called()
         self.assertEqual(self.saved["status"],"complete")
         self.assertEqual(self.saved["cost_days"],[])
@@ -207,3 +207,48 @@ class NativeRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 await runtime._cost(self.importer,entry,self.saved)
             apply.assert_not_awaited()
         self.assertTrue(self.saved["cost_days"])
+
+    async def test_collection_does_not_create_backup(self):
+        scenario=NativeReconciliationTests()
+        scenario.setUp()
+        self.importer._native_repair={}
+        self.importer._historical_pulses=scenario.pulses
+        entry=SimpleNamespace(entry_id="meter",options={})
+        manager=SimpleNamespace(_backup=AsyncMock(),_verify_prior_backup=AsyncMock())
+        self.hass.config_entries=SimpleNamespace(async_get_entry=lambda key:entry)
+        self.hass.data={"palpulse":{"meter":self.importer},"palpulse_migration":{"meter":manager}}
+        with patch.object(runtime,"_other_work",AsyncMock(return_value=False)):
+            await runtime.reconcile(self.importer)
+        manager._backup.assert_not_awaited()
+        self.importer._import.assert_not_called()
+        self.assertEqual(self.importer._native_recovery_control["activity"][-1]["status"],"collecting")
+        self.assertIn("native_recovery_control",self.persisted[-1])
+
+class RecoverySchedulingTests(unittest.TestCase):
+    def test_collection_is_bounded_and_tail_independent(self):
+        from custom_components.palpulse.recovery_activity import candidate_key,collection_ready
+        scenario=NativeReconciliationTests()
+        scenario.setUp()
+        plan=scenario.plan()
+        key=candidate_key(plan)
+        plan["tail"].append({"start":BASE+7*H})
+        self.assertEqual(candidate_key(plan),key)
+        state={}
+        self.assertFalse(collection_ready(state,key,1000))
+        self.assertFalse(collection_ready(state,"changed",2000))
+        self.assertTrue(collection_ready(state,"changed",3800))
+        state={}
+        self.assertFalse(collection_ready(state,key,1000))
+        self.assertFalse(collection_ready(state,"a",3000))
+        self.assertFalse(collection_ready(state,"b",5000))
+        self.assertTrue(collection_ready(state,"c",8200))
+    def test_retry_backoff_and_changed_evidence(self):
+        from custom_components.palpulse.recovery_activity import record_failure,retry_allowed
+        state={}
+        record_failure(state,"energy","same",1000,"backup failed")
+        self.assertFalse(retry_allowed(state,"energy","same",1899))
+        self.assertTrue(retry_allowed(state,"energy","new",1001))
+        self.assertTrue(retry_allowed(state,"energy","same",1900))
+        record_failure(state,"energy","same",1900,"backup failed")
+        self.assertFalse(retry_allowed(state,"energy","same",3699))
+        self.assertTrue(retry_allowed(state,"energy","same",3700))

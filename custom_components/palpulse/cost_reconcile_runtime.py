@@ -8,6 +8,7 @@ AND sum, and verifying each batch. A persisted plan makes crashes resumable.
 from __future__ import annotations
 
 import asyncio
+from contextlib import AsyncExitStack, nullcontext
 from datetime import datetime, timezone
 import logging
 import math
@@ -66,7 +67,7 @@ async def _read(hass, statistic_ids: tuple[str, str], start: int, end: int):
 
 
 async def preview_cost_reconciliation(
-    hass, entry, start_day: str, end_day: str,
+    hass, entry, start_day: str, end_day: str, *, end_utc=None,
 ) -> dict:
     """Read-only preview, independently recomputed when the user confirms."""
     from zoneinfo import ZoneInfo
@@ -76,6 +77,8 @@ async def preview_cost_reconciliation(
     start, end = billing_range(start_day, end_day, zone)
     # Current incomplete hour must NEVER be billed or tagged as a gap.
     end = min(end, int(time.time()) // HOUR * HOUR)
+    if end_utc is not None:
+        end = min(end, int(end_utc))
     if end <= start:
         raise ValueError("No completed hours in the selected date range")
     versions = entry.options.get(CONF_TARIFF_VERSIONS, [])
@@ -358,7 +361,7 @@ async def apply_cost_reconciliation(
     hass, entry, start_day: str, end_day: str, digest: str,
     *, progress=None, stage=None,
     allow_energy_rebase=False, expected_energy_digest=None,
-    day_recalculation=False,
+    day_recalculation=False, automatic_native=False, automatic_end_utc=None,
 ) -> dict:
     """Backup -> journal -> compare -> commit -> verify, with crash resumption."""
     if not isinstance(digest, str) or len(digest) != 64:
@@ -380,7 +383,11 @@ async def apply_cost_reconciliation(
     active[entry_id] = True
     store = None
     saved = None
+    repair_locks = AsyncExitStack()
     try:
+        if automatic_native:
+            await repair_locks.enter_async_context(importer._lock)
+            await repair_locks.enter_async_context(writer._lock)
         store = Store(hass, 1, f"{DOMAIN}_cost_reconcile_{importer.mac}")
         saved = await store.async_load() or {}
         from . import unified_cost_recovery as unified
@@ -388,6 +395,8 @@ async def apply_cost_reconciliation(
                 or unified.is_overlapping(await unified.originals(hass, importer.mac))):
             raise ValueError("Use Hourly history > Assess missing costs to recover both protected repairs")
         incomplete = saved.get("status") in ("prepared", "writing", "verified")
+        automatic_native = bool(automatic_native)
+        owned_native = automatic_native or bool(saved.get("automatic_native")) if incomplete else automatic_native
         if incomplete:
             day_recalculation = bool(saved.get("day_recalculation"))
             if day_recalculation and allow_energy_rebase:
@@ -434,7 +443,8 @@ async def apply_cost_reconciliation(
             plan = (
                 await preview_single_day_recalculation(hass, entry, start_day)
                 if day_recalculation else
-                await preview_cost_reconciliation(hass, entry, start_day, end_day)
+                await preview_cost_reconciliation(hass, entry, start_day, end_day, end_utc=automatic_end_utc)
+                if automatic_native else await preview_cost_reconciliation(hass, entry, start_day, end_day)
             )
             if plan["digest"] != digest:
                 raise ValueError("Recorder or tariff changed. Preview again before applying")
@@ -477,7 +487,7 @@ async def apply_cost_reconciliation(
                 raise ValueError("Earlier queued cost jobs prevent safe day recalculation")
             # No Recorder mutation until backup has completed and been verified.
             backup_id = await manager._backup("before cost reconciliation")
-            if day_recalculation:
+            if day_recalculation or automatic_native:
                 # Day mode changes *all* the day's original charges and
                 # requires an explicitly confirmed, readable source backup.
                 await manager._verify_prior_backup(backup_id)
@@ -490,16 +500,22 @@ async def apply_cost_reconciliation(
                     entry.options, hass.config.time_zone,
                 ),
                 "day_recalculation": bool(day_recalculation),
+                "automatic_native": automatic_native,
             }
             await store.async_save(saved)
 
-        async with importer._lock:
-            async with writer._lock:
+        async with (nullcontext() if automatic_native else importer._lock):
+            async with (nullcontext() if automatic_native else writer._lock):
                 if getattr(importer, "_native_repair", {}).get("status") in ("prepared", "writing", "verified"):
                     raise ValueError("Finish protected native energy reconciliation first")
                 if manager.busy or (cost_manager and cost_manager.busy):
                     raise ValueError("A migration started during reconciliation")
-                if writer._pending and not (day_recalculation or _queued_hours_covered(writer._pending, plan)):
+                pending_to_check = writer._pending
+                if incomplete and owned_native and plan.get("rows"):
+                    # Later durable jobs remain queued until the frozen old tail
+                    # is verified; they must not force a new historical backup.
+                    pending_to_check = [j for j in writer._pending if int(j["start"]) <= int(plan["rows"][-1]["start"])]
+                if pending_to_check and not (day_recalculation or _queued_hours_covered(pending_to_check, plan)):
                     raise ValueError("An unverified pending cost hour cannot be retired safely")
                 if day_recalculation and any(
                     int(job["start"]) < plan["start_utc"] for job in writer._pending
@@ -515,8 +531,8 @@ async def apply_cost_reconciliation(
                         await preview_single_day_recalculation(hass, entry, start_day)
                         if day_recalculation else
                         await preview_cost_reconciliation(
-                            hass, entry, start_day, end_day,
-                        )
+                            hass, entry, start_day, end_day, end_utc=automatic_end_utc,
+                        ) if automatic_native else await preview_cost_reconciliation(hass,entry,start_day,end_day)
                     )
                     if current["digest"] != digest:
                         raise ValueError("Recorder changed during backup. Preview again")
@@ -524,7 +540,7 @@ async def apply_cost_reconciliation(
                     # Saved profile or session may have changed while interrupted.
                     # Require the still-selected contract to yield an identical
                     # preview when no rows have been committed yet.
-                    if saved.get("rows_committed", 0) == 0:
+                    if saved.get("rows_committed", 0) == 0 and not (owned_native and saved.get("status")=="writing"):
                         current = (
                         await preview_single_day_recalculation(hass, entry, start_day)
                         if day_recalculation else
@@ -532,6 +548,8 @@ async def apply_cost_reconciliation(
                             hass, entry, start_day, end_day,
                         )
                     )
+                        if owned_native and not day_recalculation:
+                            current = await preview_cost_reconciliation(hass,entry,start_day,end_day,end_utc=plan["end_utc"])
                         if current["digest"] != digest:
                             raise ValueError("Tariff or Recorder changed. Review journal")
                 cost_id = writer.statistic_id
@@ -666,10 +684,7 @@ async def apply_cost_reconciliation(
                     )
                     if not (old_final or new_final):
                         raise ValueError("Day-ending cost row changed outside protected journal")
-                await _extend_plan_for_live_tail(
-                    hass, writer, manager, store, saved, current_costs,
-                )
-                max_written = int(plan["rows"][-1]["start"])
+                # Validate existing plan rows before an optional extra backup.
                 # Entire planned row set is checked before the first write.
                 for item in plan["rows"]:
                     current_row = current_costs.get(int(item["start"]))
@@ -698,6 +713,10 @@ async def apply_cost_reconciliation(
                             f"{item['start']}. Refusing an overwrite"
                         )
 
+                await _extend_plan_for_live_tail(
+                    hass, writer, manager, store, saved, current_costs,
+                )
+                max_written = int(plan["rows"][-1]["start"])
                 metadata = {
                     "statistic_id": cost_id, "source": DOMAIN,
                     "name": "PalPulse electricity cost",
@@ -733,25 +752,36 @@ async def apply_cost_reconciliation(
                             timeout=180,
                         )
                         changed += len(pending)
-                    checked = await _read(
-                        hass, (energy_id, cost_id),
-                        int(chunk[0]["start"]),
-                        int(chunk[-1]["start"]) + HOUR,
-                    )
-                    for item in chunk:
-                        new_by_start = {
-                            int(row["start"]): row
-                            for row in checked.get(cost_id, [])
-                        }
-                        row = new_by_start.get(int(item["start"]))
-                        if row is None or not (
-                            _equal(row.get("sum"), item["new_sum"])
-                            and _equal(row.get("state"), item["new_state"])
-                        ):
-                            raise ValueError(
-                                "Recorder failed to confirm a cost repair batch. "
-                                "Resume the persisted journal; do not reset it"
-                            )
+                    # A queue barrier is not proof that the transaction is
+                    # visible. Retry reads, never the upsert, while rows are
+                    # still their saved original or previously approved values.
+                    from .cost_recorder import LIVE_COST_VERIFY_DELAYS
+                    for delay in LIVE_COST_VERIFY_DELAYS:
+                        if delay:
+                            await asyncio.sleep(delay)
+                        checked = await _read(hass, (energy_id,cost_id),
+                                             int(chunk[0]["start"]),int(chunk[-1]["start"])+HOUR)
+                        seen = checked.get(cost_id, [])
+                        by_hour = {int(row["start"]):row for row in seen}
+                        if len(by_hour)!=len(seen):
+                            raise ValueError("Duplicate Recorder cost rows during repair")
+                        waiting = False
+                        for item in chunk:
+                            row = by_hour.get(int(item["start"]), {})
+                            if _equal(row.get("sum"),item["new_sum"]) and _equal(row.get("state"),item["new_state"]):
+                                continue
+                            previous = saved.get("rebase_previous_targets",{}).get(str(item["start"]))
+                            original = (_equal(row.get("sum"),item["old_sum"])
+                                        and _equal(row.get("state"),item["old_state"]))
+                            prior = bool(previous) and (_equal(row.get("sum"),previous.get("sum"))
+                                                        and _equal(row.get("state"),previous.get("state")))
+                            if not (original or prior):
+                                raise ValueError("Unexpected Recorder cost during repair; journal retained")
+                            waiting = True
+                        if not waiting:
+                            break
+                    else:
+                        raise ValueError("Recorder failed to confirm a cost repair batch after bounded read-back retries. Resume the persisted journal")
                     saved["rows_committed"] = offset + len(chunk)
                     await store.async_save(saved)
                     if progress is not None:
@@ -797,6 +827,7 @@ async def apply_cost_reconciliation(
                 )
                 return {
                     "applied": True, "changed_hours": changed,
+                    "net_cost_change": float(plan["last_sum"])-float(next((r["old_sum"] for r in reversed(plan["rows"]) if r.get("old_sum") is not None),plan["anchor_sum"])),
                     "backup_id": saved["backup_id"],
                     "message": (
                         "Cost rows verified and live checkpoint updated. "
@@ -821,4 +852,5 @@ async def apply_cost_reconciliation(
                 _LOGGER.exception("Unable to checkpoint aborted PalPulse cost repair")
         raise
     finally:
+        await repair_locks.aclose()
         active.pop(entry_id, None)
