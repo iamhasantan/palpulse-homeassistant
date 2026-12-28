@@ -70,74 +70,63 @@ def build_native_plan(rows, pulses, calibration, conflicts, last_hour, last_tota
             sa,sb = pair(by[a]),pair(by[b])
             if same(sb[1]-sa[1],native[b][1]) and same(sb[0]-sa[0],native[b][1]):
                 anchors.add(b)
-    signed_blocks = []
     blocked = set()
-    # Each pair of independently matching anchor hours encloses a finite
-    # interval. Only that interval may move recorded pulses between hours.
-    # A native timestamp by itself is not an independent wall-clock reference.
+    # Inspect each contiguous native run as a whole before planning additions.
+    # Matching hours may occur BETWEEN a misplaced debit and credit, so do
+    # not split a redistribution at an intermediate matching hour.
     for run in sorted(set(runs.values())):
         matches_in_run = sorted(set(run) & anchors)
-        # Check adjacent Recorder intervals for excess measured allocation,
-        # including a gap followed by an overcount. Such evidence prohibits
-        # additive repairs anywhere in its unclosed discrepancy block.
         over = set()
         for a,b in zip(stamps,stamps[1:]):
-            if b in run:
-                old = float(by[b]["sum"])-float(by[a]["sum"])
-                if old > native[b][1]+TOL:
-                    over.add(b)
-        for left,right in zip(matches_in_run,matches_in_run[1:]):
-            block = list(range(left+HOUR,right,HOUR))
-            if not block or not over.intersection(block):
-                continue
-            blocked.update(block)
-            if len(block)>24 or any(h not in by or h not in native for h in block):
-                continue
-            diffs = []
-            valid = True
-            for h in block:
-                a,b = pair(by[h-HOUR]),pair(by[h])
-                old = b[1]-a[1]
-                actual = native[h][1]
-                # Raw historical states are unchanged; require physical and
-                # monetary-independent energy totals to agree at block edges.
-                if old < -TOL or old > 100 or not math.isfinite(old):
-                    valid = False
-                    break
-                diffs.append((h,actual,old,actual-old,b[0]))
-            lo,hi = pair(by[left]),pair(by[block[-1]])
-            total = sum(x[1] for x in diffs)
-            if (not valid or not any(x[3]>TOL for x in diffs)
-                    or not any(x[3]<-TOL for x in diffs)
-                    or not same(hi[0]-lo[0],total)
-                    or not same(hi[1]-lo[1],total)
-                    or not same(sum(x[3] for x in diffs),0)):
-                if diagnostics is not None:
-                    diagnostics.append({"hours":block,"reason":"Over-recorded and under-recorded hours do not form a verified total-preserving interval"})
-                continue
-            signed_blocks.append(block)
-            for h,actual,old,delta,state in diffs:
-                if not same(delta,0):
-                    repairs[h] = {"kwh":actual,"add":delta,"state":state,
-                                  "missing":False,"kind":"redistribution",
-                                  "old_kwh":old}
-            for h in run:
-                proven[h] = native[h][1]
+            if b in run and float(by[b]["sum"])-float(by[a]["sum"]) > native[b][1]+TOL:
+                over.add(b)
+        if not over:
+            continue
+        # Do not add any undercount in an evidence run that also contains
+        # an unresolved excess, even if it has intermediate matching hours.
+        blocked.update(run)
+        if len(matches_in_run)<2:
             if diagnostics is not None:
-                diagnostics.append({"hours":block,"reason":"Eligible: original native minute evidence proves total-preserving hourly redistribution",
+                diagnostics.append({"hours":sorted(over),"reason":"Over-recorded hour lacks matching native anchors; waiting for evidence"})
+            continue
+        mismatches=[h for h in run if h not in anchors]
+        left=max((h for h in matches_in_run if h<min(mismatches)),default=None)
+        right=min((h for h in matches_in_run if h>max(mismatches)),default=None)
+        block=list(range(left+HOUR,right,HOUR)) if left is not None and right is not None else []
+        if (not block or not over.issubset(block) or len(block)>24
+                or any(h not in by or h not in native for h in block)):
+            if diagnostics is not None:
+                diagnostics.append({"hours":sorted(over),"reason":"Over-recorded hours lack a bounded, closed matching native interval"})
+            continue
+        diffs=[]
+        for h in block:
+            a,b=pair(by[h-HOUR]),pair(by[h])
+            old=b[1]-a[1]
+            actual=native[h][1]
+            diffs.append((h,actual,old,actual-old,b[0]))
+        lo,hi=pair(by[left]),pair(by[block[-1]])
+        total=sum(x[1] for x in diffs)
+        if (any(not 0 <= x[2] <= 100 for x in diffs)
+                or not any(x[3]>TOL for x in diffs)
+                or not any(x[3]<-TOL for x in diffs)
+                or not same(hi[0]-lo[0],total)
+                or not same(hi[1]-lo[1],total)
+                or not same(sum(x[3] for x in diffs),0)):
+            if diagnostics is not None:
+                diagnostics.append({"hours":block,"reason":"Over-recorded and under-recorded hours do not form a verified total-preserving interval",
                                     "native_hour_kwh":{str(h):actual for h,actual,_,_,_ in diffs},
                                     "recorded_hour_kwh":{str(h):old for h,_,old,_,_ in diffs}})
-        # Any excess outside two matching anchors is unresolved. Never add
-        # consumption to nearby undercounts while the matching excess is open.
-        for h in over:
-            if h in blocked:
-                continue
-            left=max((a for a in matches_in_run if a<h),default=run[0]-HOUR)
-            right=min((a for a in matches_in_run if a>h),default=run[-1]+HOUR)
-            block=[t for t in run if left<t<right]
-            blocked.update(block)
-            if diagnostics is not None:
-                diagnostics.append({"hours":block,"reason":"Over-recorded hour lacks a closed matching native interval; waiting for evidence"})
+            continue
+        for h,actual,old,delta,state in diffs:
+            if not same(delta,0):
+                repairs[h]={"kwh":actual,"add":delta,"state":state,
+                            "missing":False,"kind":"redistribution","old_kwh":old}
+        for h in run:
+            proven[h]=native[h][1]
+        if diagnostics is not None:
+            diagnostics.append({"hours":block,"reason":"Eligible: original native minute evidence proves total-preserving hourly redistribution",
+                                "native_hour_kwh":{str(h):actual for h,actual,_,_,_ in diffs},
+                                "recorded_hour_kwh":{str(h):old for h,_,old,_,_ in diffs}})
     for a,b in zip(stamps,stamps[1:]):
         hours = list(range(a+HOUR,b+1,HOUR))
         if not hours or len(hours)>24 or any(h not in native or h in blocked for h in hours):

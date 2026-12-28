@@ -71,6 +71,14 @@ class NativeReconciliationTests(unittest.TestCase):
         for row in plan["tail"]:
             corrected[row["start"]]={"start":row["start"],"state":row["new"][0],"sum":row["new"][1]}
         self.assertIsNone(self.allocation_plan(list(corrected.values()),pulses))
+    def test_matched_hour_between_displaced_amounts_is_not_an_addition(self):
+        rows,pulses=self.allocation_fixture(native=(3200,4800,3200,3200,3200),
+                                             recorded=(3200,2400,3200,5600,3200))
+        plan=self.allocation_plan(rows,pulses)
+        self.assertIsNotNone(plan)
+        self.assertEqual(plan["added_kwh"],0)
+        self.assertAlmostEqual(plan["redistributed_kwh"],.75)
+        self.assertEqual([r["start"] for r in plan["changes"]],[BASE+H,BASE+3*H])
     def test_unclosed_under_or_overcount_not_added(self):
         rows,pulses=self.allocation_fixture()
         self.assertIsNone(self.allocation_plan(rows,{t:p for t,p in pulses.items() if t<BASE+2*H}))
