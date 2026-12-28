@@ -275,7 +275,16 @@ async function click(fields) {
   assert.match(panel.shadowRoot.innerHTML,/Today's usage/);
   assert.match(panel.shadowRoot.innerHTML,/System health/);
   assert.match(panel.shadowRoot.innerHTML,/data-chart-range="30d"/);
+  state.meters[0].overview={timezone:"Australia/Melbourne",today_energy:{value:11.25,recorded:15,expected:15,complete:true},today_cost:{value:2.15,recorded:15,expected:15,complete:true},month_energy:{value:245.6,recorded:300,expected:301,complete:false},month_cost:{value:42.3,recorded:300,expected:301,complete:false},cost_enabled:true,hourly:[{label:"09:00",energy:0.5,complete:true,free:true},{label:"10:00",energy:null,complete:false}],daily:[{label:"27 Dec",energy:12.3,complete:false}]};
+  panel.render();
+  assert.match(panel.shadowRoot.innerHTML,/11\.25 kWh/);
+  assert.match(panel.shadowRoot.innerHTML,/245\.60 kWh/);
+  assert.match(panel.shadowRoot.innerHTML,/300\/301 hours recorded/);
+  assert.match(panel.shadowRoot.innerHTML,/Scheduled free window/);
+  assert.match(panel.shadowRoot.innerHTML,/class="usage-bar missing-bar"/);
   await click({chartRange:"7d"});
+  assert.match(panel.shadowRoot.innerHTML,/27 Dec/);
+  assert.match(panel.shadowRoot.innerHTML,/class="usage-bar partial-bar"/);
   assert.equal(panel._chartRange,"7d");
   await click({chartRange:"30d"});
   assert.equal(panel._chartRange,"30d");
