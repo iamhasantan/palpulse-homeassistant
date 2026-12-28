@@ -154,7 +154,8 @@ async def _cost(importer,entry,saved):
     else:
         zone=ZoneInfo(hass.config.time_zone)
         end_day=datetime.now(zone).date().isoformat()
-        plan=await preview_cost_reconciliation(hass,entry,min(days),end_day)
+        end_utc=(importer._last_hour+3600) if importer._last_hour is not None else None
+        plan=await preview_cost_reconciliation(hass,entry,min(days),end_day,end_utc=end_utc)
         items=plan["rows"]
         if (not plan["repair_safe"] or plan["missing_energy_hours"] or plan["retained_hours"]
                 or plan["free_uncertain_dates"] or not items
@@ -181,11 +182,17 @@ async def _cost(importer,entry,saved):
         saved["cost_digest"]=plan["digest"]
         saved["cost_status"]="Applying verified dated tariff plan"
         await _save_cost(importer)
-        result=await apply_cost_reconciliation(hass,entry,min(days),end_day,plan["digest"], automatic_native=True)
+        result=await apply_cost_reconciliation(hass,entry,min(days),end_day,plan["digest"], automatic_native=True, automatic_end_utc=plan["end_utc"])
     saved["cost_status"]="Cost reconciliation verified" if result.get("applied") else "Costs already match"
     saved["cost_result"]={k:result.get(k) for k in ("applied","changed_hours","backup_id","net_cost_change")}
     saved["cost_days"]=[]
     await _save_cost(importer)
+
+def _cost_evidence_key(importer,saved):
+    zone=ZoneInfo(importer.hass.config.time_zone)
+    dates=set(saved.get("cost_days",[]))
+    return fingerprint(sorted((t,p) for t,p in importer._historical_pulses.items()
+                       if datetime.fromtimestamp(t,timezone.utc).astimezone(zone).date().isoformat() in dates))
 
 async def _cost_attempt(importer, entry, saved, control, now):
     if not saved.get("cost_days"):
@@ -197,7 +204,8 @@ async def _cost_attempt(importer, entry, saved, control, now):
     key=fingerprint([saved.get("cost_days"),saved.get("cost_native"),
                      pricing_revision(entry.options,importer.hass.config.time_zone),
                      journal.get("status"),journal.get("rows_committed",0),
-                     sorted(importer._historical_conflicts)])
+                     sorted(importer._historical_conflicts),
+                     _cost_evidence_key(importer,saved)])
     if not retry_allowed(control,"cost",key,now):
         return
     activity(control,"cost",key,now,status="attempting",
@@ -213,7 +221,8 @@ async def _cost_attempt(importer, entry, saved, control, now):
         retry_key=fingerprint([saved.get("cost_days"),saved.get("cost_native"),
                      pricing_revision(entry.options,importer.hass.config.time_zone),
                      journal.get("status"),journal.get("rows_committed",0),
-                     sorted(importer._historical_conflicts)])
+                     sorted(importer._historical_conflicts),
+                     _cost_evidence_key(importer,saved)])
         record_failure(control,"cost",retry_key,now,err)
         activity(control,"cost",key,now,status="deferred",reason=str(err)[:300])
     else:
@@ -254,8 +263,6 @@ async def reconcile(importer):
         if await _other_work(hass,entry,importer):
             return
         manager=hass.data.get(f"{DOMAIN}_migration",{}).get(entry.entry_id)
-        if manager is None:
-            return
         writer=hass.data.get(f"{DOMAIN}_cost",{}).get(entry.entry_id)
         resuming=pending(importer)
         if resuming:
@@ -278,7 +285,7 @@ async def reconcile(importer):
                          reason="Grouping historical evidence before backup and repair")
                 await _save_cost(importer)
                 return
-        if not retry_allowed(control,"energy",key,now):
+        if manager is None or not retry_allowed(control,"energy",key,now):
             return
         # Freeze the selected live tail before creating the backup. Incoming
         # events wait behind the same importer/writer locks used for repair.

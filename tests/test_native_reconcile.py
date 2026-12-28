@@ -175,7 +175,7 @@ class NativeRuntimeTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(runtime,"_other_work",AsyncMock(return_value=False)), patch.object(cost_runtime,"preview_cost_reconciliation",AsyncMock(return_value=plan)) as preview, patch.object(cost_runtime,"apply_cost_reconciliation",AsyncMock(return_value={"applied":True})) as apply:
             await runtime.reconcile(self.importer)
         preview.assert_awaited_once()
-        apply.assert_awaited_once_with(self.hass,entry,"2026-12-25",datetime.now(ZoneInfo("Australia/Melbourne")).date().isoformat(),"a"*64,automatic_native=True)
+        apply.assert_awaited_once_with(self.hass,entry,"2026-12-25",datetime.now(ZoneInfo("Australia/Melbourne")).date().isoformat(),"a"*64,automatic_native=True,automatic_end_utc=start+H)
         self.importer._import.assert_not_called()
         self.assertEqual(self.saved["status"],"complete")
         self.assertEqual(self.saved["cost_days"],[])

@@ -67,7 +67,7 @@ async def _read(hass, statistic_ids: tuple[str, str], start: int, end: int):
 
 
 async def preview_cost_reconciliation(
-    hass, entry, start_day: str, end_day: str,
+    hass, entry, start_day: str, end_day: str, *, end_utc=None,
 ) -> dict:
     """Read-only preview, independently recomputed when the user confirms."""
     from zoneinfo import ZoneInfo
@@ -77,6 +77,8 @@ async def preview_cost_reconciliation(
     start, end = billing_range(start_day, end_day, zone)
     # Current incomplete hour must NEVER be billed or tagged as a gap.
     end = min(end, int(time.time()) // HOUR * HOUR)
+    if end_utc is not None:
+        end = min(end, int(end_utc))
     if end <= start:
         raise ValueError("No completed hours in the selected date range")
     versions = entry.options.get(CONF_TARIFF_VERSIONS, [])
@@ -359,7 +361,7 @@ async def apply_cost_reconciliation(
     hass, entry, start_day: str, end_day: str, digest: str,
     *, progress=None, stage=None,
     allow_energy_rebase=False, expected_energy_digest=None,
-    day_recalculation=False, automatic_native=False,
+    day_recalculation=False, automatic_native=False, automatic_end_utc=None,
 ) -> dict:
     """Backup -> journal -> compare -> commit -> verify, with crash resumption."""
     if not isinstance(digest, str) or len(digest) != 64:
@@ -441,7 +443,8 @@ async def apply_cost_reconciliation(
             plan = (
                 await preview_single_day_recalculation(hass, entry, start_day)
                 if day_recalculation else
-                await preview_cost_reconciliation(hass, entry, start_day, end_day)
+                await preview_cost_reconciliation(hass, entry, start_day, end_day, end_utc=automatic_end_utc)
+                if automatic_native else await preview_cost_reconciliation(hass, entry, start_day, end_day)
             )
             if plan["digest"] != digest:
                 raise ValueError("Recorder or tariff changed. Preview again before applying")
@@ -528,8 +531,8 @@ async def apply_cost_reconciliation(
                         await preview_single_day_recalculation(hass, entry, start_day)
                         if day_recalculation else
                         await preview_cost_reconciliation(
-                            hass, entry, start_day, end_day,
-                        )
+                            hass, entry, start_day, end_day, end_utc=automatic_end_utc,
+                        ) if automatic_native else await preview_cost_reconciliation(hass,entry,start_day,end_day)
                     )
                     if current["digest"] != digest:
                         raise ValueError("Recorder changed during backup. Preview again")
@@ -537,7 +540,7 @@ async def apply_cost_reconciliation(
                     # Saved profile or session may have changed while interrupted.
                     # Require the still-selected contract to yield an identical
                     # preview when no rows have been committed yet.
-                    if saved.get("rows_committed", 0) == 0:
+                    if saved.get("rows_committed", 0) == 0 and not (owned_native and saved.get("status")=="writing"):
                         current = (
                         await preview_single_day_recalculation(hass, entry, start_day)
                         if day_recalculation else
@@ -545,6 +548,8 @@ async def apply_cost_reconciliation(
                             hass, entry, start_day, end_day,
                         )
                     )
+                        if owned_native and not day_recalculation:
+                            current = await preview_cost_reconciliation(hass,entry,start_day,end_day,end_utc=plan["end_utc"])
                         if current["digest"] != digest:
                             raise ValueError("Tariff or Recorder changed. Review journal")
                 cost_id = writer.statistic_id
@@ -679,10 +684,7 @@ async def apply_cost_reconciliation(
                     )
                     if not (old_final or new_final):
                         raise ValueError("Day-ending cost row changed outside protected journal")
-                await _extend_plan_for_live_tail(
-                    hass, writer, manager, store, saved, current_costs,
-                )
-                max_written = int(plan["rows"][-1]["start"])
+                # Validate existing plan rows before an optional extra backup.
                 # Entire planned row set is checked before the first write.
                 for item in plan["rows"]:
                     current_row = current_costs.get(int(item["start"]))
@@ -711,6 +713,10 @@ async def apply_cost_reconciliation(
                             f"{item['start']}. Refusing an overwrite"
                         )
 
+                await _extend_plan_for_live_tail(
+                    hass, writer, manager, store, saved, current_costs,
+                )
+                max_written = int(plan["rows"][-1]["start"])
                 metadata = {
                     "statistic_id": cost_id, "source": DOMAIN,
                     "name": "PalPulse electricity cost",
