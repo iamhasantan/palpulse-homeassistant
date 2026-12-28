@@ -293,6 +293,16 @@ async function click(fields) {
   await click({tab:"history"});
   assert.equal(panel._mobileMenu,false);
 
+  state.meters[0].energy.measurement_integrity={recent_count:1,active_count:0,last_checked:1794420000,incidents:[{kind:"low_pulse",start:1794412800,end:1794416400,status:"activity_returned",observed_minutes:60,zero_minutes:58,mean_watts:1.4}]};
+  await click({tab:"recovery"});
+  assert.match(panel.shadowRoot.innerHTML,/Possible pulse detection interruption/);
+  assert.match(panel.shadowRoot.innerHTML,/historical loss unverified/);
+  await click({tab:"history"});
+  assert.match(panel.shadowRoot.innerHTML,/Suspect/);
+  await click({tab:"debug",openSection:"measurement"});
+  assert.match(panel.shadowRoot.innerHTML,/Stored native minutes inspected/);
+  delete state.meters[0].energy.measurement_integrity;
+
   // ACK is automatically discovered and enabled without manual action setup.
   state.meters[0].energy.ack_enabled = true;
   state.meters[0].energy.ack_service = "esphome.powerpal_proxy_palpulse_ack_8fed36da";

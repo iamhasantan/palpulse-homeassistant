@@ -318,6 +318,9 @@ class PalPulseImporter:
         self._store = Store(hass, STORAGE_VERSION, f"{DOMAIN}_{mac}")
         self._lock = asyncio.Lock()
         self._records: dict[int, Record] = {}
+        self._measurement_integrity = {}
+        self._measurement_scan_running = False
+        self._measurement_device_checked = 0
         self._native_repair = {}
         self._native_recovery_control = {}
         self._native_repair_error = None
@@ -374,6 +377,7 @@ class PalPulseImporter:
             "ack_total": self._ack_total,
             "device_rebase_deadline": self._device_rebase_deadline,
             "device_rebase_count": self._device_rebase_count,
+            "measurement_integrity": self._measurement_integrity,
             "native_repair": self._native_repair,
             "native_recovery_control": self._native_recovery_control,
             "historical_pulses": {str(ts): value for ts, value in self._historical_pulses.items()},
@@ -386,6 +390,7 @@ class PalPulseImporter:
 
     async def async_load(self) -> None:
         state = await self._store.async_load() or {}
+        self._measurement_integrity = state.get("measurement_integrity") or {}
         self._native_repair = state.get("native_repair") or {}
         self._native_recovery_control = state.get("native_recovery_control") or {}
         self._calibration = state.get("calibration")
@@ -494,6 +499,11 @@ class PalPulseImporter:
             "native_repair_redistributed_kwh": self._native_repair.get("plan", {}).get("redistributed_kwh"),
             "native_repair_hours": len(self._native_repair.get("plan", {}).get("changes", [])),
             "native_repair_error": self._native_repair_error,
+            "measurement_integrity": {**self._measurement_integrity,
+                "recent_count": sum(r["end"]>=int(time.time())-MAX_BACKFILL_AGE
+                                    for r in self._measurement_integrity.get("incidents",[])),
+                "active_count": sum(r.get("status")=="ongoing" and r["end"]>=int(time.time())-900
+                                    for r in self._measurement_integrity.get("incidents",[]))},
             "native_recovery_activity": self._native_recovery_control.get("activity", []),
             "native_recovery_retry": self._native_recovery_control.get("failures", {}),
             "native_recovery_candidate": self._native_recovery_control.get("candidate"),
@@ -530,6 +540,8 @@ class PalPulseImporter:
                 self.hass, self._periodic_retry, timedelta(minutes=5),
             )
         await self.async_recover_pending()
+        from .measurement_integrity_runtime import scan
+        await scan(self)
         # The same bounded worker is used at startup and during normal retries.
         # It does not write until its full plan and backup have verified.
         from .native_reconcile_runtime import reconcile
@@ -537,6 +549,8 @@ class PalPulseImporter:
 
     async def _periodic_retry(self, _now) -> None:
         await self.async_recover_pending()
+        from .measurement_integrity_runtime import scan
+        await scan(self)
         from .native_reconcile_runtime import reconcile
         await reconcile(self)
         try:

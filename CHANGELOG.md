@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.2b12
+
+Beta. Measurement integrity monitoring.
+
+### What's Changed
+
+- Detect suspicious near-zero pulse intervals from complete five-minute native evidence blocks (at least 30 minutes at or below 30 W after a measured 300 W baseline). Track subsequent return of pulse activity without treating lost measurement as recovered.
+- Compare settled native hourly measurements with available top-level Home Assistant Energy device statistics for a sole PalPulse grid import without configured solar, battery or export. Exclude configured child and duplicate meters, require adjacent Recorder sums and flag material excess. Current configuration and device readings are corroborating context, not proof of historical wiring or missing consumption.
+- Persist incident history across restarts, merge overlapping evidence and suppress duplicate persistent notifications. Separate measurement quality from missing delivery, recording gaps and automatic repair.
+- Mark affected energy and cost totals and hourly records as suspect without changing measured values. Withhold monthly cost projections if the month contains a suspected incident.
+- Add Recovery and Advanced > Debug > Measurement integrity views. No estimated consumption, automatic meter-clock adjustment, Recorder correction, additional repair backups or backup-retention changes. Existing verified recovery continues independently.
+
 ## 1.0.2b11
 
 Beta. Automatic evidence-based hourly allocation reconciliation.
