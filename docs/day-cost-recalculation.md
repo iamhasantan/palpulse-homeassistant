@@ -2,7 +2,7 @@
 
 PalPulse can preview and recalculate **one completed local billing day**, using the tariff version effective on that date and the original Home Assistant Recorder energy statistics.
 
-In 1.0.2b7 this is the explicitly confirmed manual full-day tool, separate from automatic native energy and associated cost recovery. Check Historical replay diagnostics first; a completed native repair can have a pending monetary correction. This tool is intended for days with incorrect or missing monetary statistics where earlier individual-hour repair could not safely establish whether the daily supply charge had already been billed.
+In 1.0.2b7 this is the explicitly confirmed manual full-day tool, separate from automatic native energy and associated cost recovery. Check Recovery first, or Advanced > Debug > Energy integrity for detailed evidence; a completed native repair can have a pending monetary correction. This tool is intended for days with incorrect or missing monetary statistics where earlier individual-hour repair could not safely establish whether the daily supply charge had already been billed.
 
 ## Where to find it
 
