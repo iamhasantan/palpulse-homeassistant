@@ -4,14 +4,14 @@ Take a full Home Assistant backup **including Recorder/history** before upgradin
 
 ## Installing or updating
 
-Current testing release: **1.0.2b11** (beta). There is no published stable release. Recommended firmware pairing: **PalPulse ESPHome 1.1**.
+Current testing release: **1.0.2b12** (beta). There is no published stable release. Recommended firmware pairing: **PalPulse ESPHome 1.1**.
 
 1. In Home Assistant Core 2026.11.1 or newer, open **Settings > Marketplace > Add from link**. Add `https://github.com/iamhasantan/palpulse-homeassistant` if you have not already installed it. If you use HACS instead, add the same repository as a custom integration.
-2. Select the 1.0.2b11 prerelease in HACS (enable beta versions or select the version using Redownload if needed). A stable-only Marketplace installer may not offer it. For an existing installation, use the available update rather than deleting and re-creating the integration. Restart Home Assistant afterwards.
+2. Select the 1.0.2b12 prerelease in HACS (enable beta versions or select the version using Redownload if needed). A stable-only Marketplace installer may not offer it. For an existing installation, use the available update rather than deleting and re-creating the integration. Restart Home Assistant afterwards.
 3. Open **Settings > Devices & services > PalPulse for Home Assistant**. Add a service using your physical Powerpal BLE MAC address.
 4. Check **PalPulse live history status** for current events and completed hourly data before selecting the new statistics under your Energy dashboard.
 
-Marketplace installs require a matching published GitHub release and manifest version. Updates may not appear immediately. The 1.0.2b11 release is published as a prerelease; previous GitHub releases are superseded. Keep existing recovery journals, backups and integration settings when upgrading.
+Marketplace installs require a matching published GitHub release and manifest version. Updates may not appear immediately. The 1.0.2b12 release is published as a prerelease; previous GitHub releases are superseded. Keep existing recovery journals, backups and integration settings when upgrading.
 
 ## ESPHome firmware
 
@@ -50,3 +50,7 @@ Electricity cost calculation uses the tariff configuration active when an hour w
 An upgrade does not guarantee that historical gaps are fixed. The integration automatically audits missing and recorded settled hours within its seven-day evidence window, requests original native measurements, and repairs independently proven missing or under-recorded energy after a verified Recorder-inclusive backup. It attempts dated cost reconciliation separately. Check **Advanced > Debug > Energy integrity** for native minute counts, corrected kWh, verified rows, backup and cost status. Do not repeat a completed energy repair when only monetary work remains. Conflicting evidence, missing backup destinations, ambiguous tariffs and other protected journals can defer repairs. For an interrupted or larger historical monetary repair, open **PalPulse > Recovery > Self-heal missing electricity costs**, assess the evidence and resume or approve the protected repair. Do not remove the saved journal. If assessment refuses to continue, preserve the backup and report the reason. See the [billing-day guide](day-cost-recalculation.md) for a complete-day preview.
 
 [Open an issue](https://github.com/iamhasantan/palpulse-homeassistant/issues) with your integration version, Home Assistant version, ESPHome firmware commit, anonymised status attributes and relevant logs. Never share pairing codes, cloud credentials or backup files publicly.
+
+### Measurement integrity
+
+Recovery and Advanced > Debug > Measurement integrity flag suspicious original pulse measurements separately from missing history. Check sensor alignment, the physical meter LED, outages and device-meter configuration. A warning is not proof of missing electricity. PalPulse preserves measured values, marks affected totals as suspect and never estimates lost pulses. Notifications are deduplicated per incident; no backup is created by this read-only monitor.

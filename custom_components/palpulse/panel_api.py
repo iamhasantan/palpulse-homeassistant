@@ -297,6 +297,8 @@ async def ws_panel_info(hass, connection, msg) -> None:
             item["recent_audit"] = {"status": "unavailable"}
         try:
             item["overview"] = await _overview_statistics(hass,item,int(time.time()))
+            from .measurement_integrity import annotate_overview
+            annotate_overview(item["overview"],(item.get("energy") or {}).get("measurement_integrity",{}).get("incidents",[]))
         except Exception as err:
             _LOGGER.warning("PalPulse overview statistics unavailable: %s",err)
             item["overview"] = None
