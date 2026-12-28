@@ -231,38 +231,45 @@ async function click(fields) {
   // racing the explicit button-path assertions.
   panel._hass = fakeHass;
 
-  // Normal navigation hides historical monetary repair without deleting
-  // its code or journal. Only an explicit Advanced toggle exposes the tab.
-  assert.ok(!panel.shadowRoot.innerHTML.includes('data-tab="reconcile"'),
-            "legacy repair should be hidden on the normal dashboard");
-  await click({ tab: "settings" });
-  assert.ok(panel.shadowRoot.innerHTML.includes("Show advanced historical tools"));
-  await click({ "advanced-history": "" });
-  assert.ok(panel.shadowRoot.innerHTML.includes('data-tab="reconcile"'),
-            "advanced tools should allow access to preserved legacy recovery");
-
-  // All tabs still share the same delegated click handler.
+  // Advanced is collapsed by default; only two nested destinations.
+  assert.ok(!panel.shadowRoot.innerHTML.includes('data-tab="migration"'));
+  assert.ok(!panel.shadowRoot.innerHTML.includes('data-tab="debug"'));
+  assert.ok(panel.shadowRoot.innerHTML.includes('data-advanced aria-expanded="false"'));
+  await click({advanced:""});
+  assert.ok(panel.shadowRoot.innerHTML.includes('data-tab="migration"'));
+  assert.ok(panel.shadowRoot.innerHTML.includes('data-tab="debug"'));
   const sections = [
-    ["overview", "Recent energy"],
-    ["electricity", "Electricity tariff settings"],
-    ["history", "Recorded hourly history"],
-    ["reconcile", "Historical cost reconciliation"],
-    ["checkpoint", "ESP32 checkpoint"],
-    ["settings", "Connections and dashboard"],
-    ["migration", "Electricity usage"],
-    ["backups", "Home Assistant backup"],
+    ["overview","Recent energy"],["electricity","Electricity tariff settings"],
+    ["history","Recorded hourly history"],["recovery","Recovery activity"],
+    ["settings","Connections and dashboard"],["migration","Historical data sources"],
+    ["debug","ESPHome and BLE"],["backups","Home Assistant backup"],
   ];
-  for (const [tab, heading] of sections) {
-    await click({ tab });
-    assert.equal(panel._tab, tab, tab + " click did not navigate");
-    assert.ok(panel.shadowRoot.innerHTML.includes(heading), tab + " did not render");
+  for (const [tab,heading] of sections) {
+    await click({tab});
+    assert.equal(panel._tab,tab);
+    assert.ok(panel.shadowRoot.innerHTML.includes(heading),tab+" did not render");
   }
-
-  await click({ tab: "settings" });
-  await click({ "advanced-history": "" });
-  assert.ok(!panel.shadowRoot.innerHTML.includes('data-tab="reconcile"'),
-            "hiding advanced controls must also hide the old tab");
-  await click({ "advanced-history": "" });
+  await click({tab:"debug"});
+  await click({debugSection:"ble"});
+  assert.ok(panel.shadowRoot.innerHTML.includes("ESP32 checkpoint"));
+  await click({debugSection:"transport"});
+  assert.ok(panel.shadowRoot.innerHTML.includes('data-setting="history_ack_service"'));
+  await click({debugSection:"energy"});
+  assert.ok(panel.shadowRoot.innerHTML.includes("Historical replay diagnostics"));
+  await click({debugSection:"tools"});
+  assert.ok(panel.shadowRoot.innerHTML.includes("Historical cost reconciliation"));
+  await click({advanced:""});
+  assert.equal(panel._tab,"overview");
+  assert.ok(!panel.shadowRoot.innerHTML.includes('data-tab="migration"'));
+  await click({tab:"settings"});
+  assert.ok(!panel.shadowRoot.innerHTML.includes('data-setting="legacy_energy_statistic_id"'));
+  assert.ok(!panel.shadowRoot.innerHTML.includes('data-setting="history_ack_service"'));
+  await click({tab:"history"});
+  assert.ok(!panel.shadowRoot.innerHTML.includes("Historical replay diagnostics"));
+  assert.ok(!panel.shadowRoot.innerHTML.includes("Self-heal missing electricity costs"));
+  await click({tab:"migration"});
+  assert.ok(panel.shadowRoot.innerHTML.includes('data-setting="legacy_energy_statistic_id"'));
+  assert.ok(panel._advancedOpen);
 
   // ACK is automatically discovered and enabled without manual action setup.
   state.meters[0].energy.ack_enabled = true;
@@ -271,7 +278,10 @@ async function click(fields) {
   await click({ tab: "settings" });
   assert.ok(panel.shadowRoot.innerHTML.includes('data-setting="history_ack_disabled"'),
             "The user must have a simple opt-out checkbox");
+  assert.ok(!panel.shadowRoot.innerHTML.includes("Automatically discovered"));
+  await click({tab:"debug",openSection:"transport"});
   assert.ok(panel.shadowRoot.innerHTML.includes("Automatically discovered"));
+  await click({tab:"settings"});
   panel.shadowRoot.fields = [{
     dataset: { setting: "history_ack_disabled" },
     type: "checkbox", checked: true,
@@ -326,7 +336,7 @@ async function click(fields) {
     "daily apply requires reviewed digest, current revision and approval");
 
   // Missing-cost repair must remain visible without opening legacy history.
-  await click({ tab: "history" });
+  await click({ tab: "recovery" });
   assert.ok(panel.shadowRoot.innerHTML.includes("Self-heal missing electricity costs"));
   await click({ "missing-cost-preview": "" });
   assert.ok(panel.shadowRoot.innerHTML.includes("Provable missing cost hours"));
@@ -337,7 +347,7 @@ async function click(fields) {
 
   // Historical reconciliation is explicitly previewed in the sidebar,
   // and Apply sends the precise verified digest with confirmation.
-  await click({ tab: "reconcile" });
+  await click({ tab: "debug", openSection: "tools" });
   await click({ "cost-full": "" });
   assert.equal(panel._costFrom, "2026-09-15", "full-contract button must choose oldest saved tariff");
   await click({ "cost-preview": "" });
@@ -363,6 +373,9 @@ async function click(fields) {
   };
   await panel.refresh();
   assert.ok(panel.shadowRoot.innerHTML.includes("Continue previous repair"));
+  await click({tab:"overview"});
+  assert.ok(panel.shadowRoot.innerHTML.includes("Protected repair requires review"));
+  await click({tab:"debug",openSection:"tools"});
   await click({ "cost-resume": "" });
   assert.ok(effects.webSocket.some(x => x.type === "palpulse/cost_reconcile_resume" && x.confirm === true));
   state.meters[0].cost_repair = {

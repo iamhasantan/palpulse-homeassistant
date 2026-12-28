@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.0.2b9
+
+Beta for stable-release acceptance testing. Frontend navigation and documentation only.
+
+### What's Changed
+
+- Simplify everyday navigation to Overview, Electricity, Hourly history, Recovery, Backups and Settings.
+- Add a collapsed Advanced menu with Migration and Debug submenus. Flag protected repairs requiring review even while Advanced is collapsed.
+- Consolidate recovery activity and user-facing recovery controls; retain detailed native and cost activity in collapsible Debug sections.
+- Move migration source settings beside the existing guarded import/resume/undo wizard. Move raw checkpoints, ACK override, Recorder evidence and advanced historical repairs into Debug.
+- Keep daily cost recalculation and CSV export in Hourly history, normal tariff and dashboard controls in Electricity, and existing backup controls in Backups.
+- Preserve existing confirmation, digest, journal and backup protections. No runtime accounting, firmware, recovery scheduling or backup retention changes.
+
 ## 1.0.2b8
 
 Beta for stable-release acceptance testing. No backup retention or deletion policy changes.

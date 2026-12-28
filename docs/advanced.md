@@ -20,8 +20,8 @@ PalPulse keeps unpriced hours visible if available measurements cannot prove the
 
 In 1.0.2b7, the automatic native audit uses a rolling seven-day evidence ledger and matching ESPHome 1.1b3 range actions to check settled missing and recorded hours. Complete native evidence and coherent anchors can support missing/under-recorded energy repair, including counter deficits. Existing raw states are preserved, missing states can be reconstructed from evidence, and a durable sum offset carries only the verified correction into future statistics. No ESP32 NVS or ACK changes are made. Automatic cost reconciliation is separate and requires sufficient dated pricing and Recorder evidence.
 
-- Use **Hourly history** to assess missing charges or preview a complete billing day.
-- Compatible legacy migration sources are available under **Migration** and the integration's Configure menu. Match the physical meter and source statistic.
+- Use **Recovery** to assess missing charges or **Hourly history** to preview a complete billing day. Detailed Recorder and replay diagnostics are in **Advanced > Debug**.
+- Compatible legacy migration sources are available under **Advanced > Migration** and the integration's Configure menu. Match the physical meter and source statistic.
 - Protected repairs create a verified Recorder-inclusive backup, retain the original evidence and verify each batch of updated values before recording progress.
 - An interrupted protected repair must be resumed from its saved journal. If several older cost journals overlap, the missing-cost assessment may offer a unified recovery after independently verifying the evidence.
 - Incomplete monetary recovery can pause new monetary writes while retaining queued jobs. An incomplete native energy correction also guards the live Recorder tail until verified; firmware acquisition and durable evidence retention are separate. Energy and cost repair journals must not overlap unsafely. Do not delete .storage files, edit cumulative cost values directly or reset firmware NVS to clear a warning.
