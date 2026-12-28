@@ -164,8 +164,9 @@ async def _cost(importer,entry,saved):
             raise ValueError("Cost reconciliation requires complete dated tariff and energy evidence")
         original=plan["anchor_sum"]
         native=saved.get("cost_native",saved["plan"]["verified_native"])
+        corrected={int(h["start"]) for h in saved["plan"]["changes"]}
         for r in items:
-            if r["source"]!="verified":
+            if r["source"]!="verified" or r["start"] in corrected:
                 if r["start"] in importer._historical_conflicts:
                     raise ValueError("Conflicting native evidence prevents automatic cost correction")
                 amount=native.get(str(r["start"]))
@@ -173,7 +174,7 @@ async def _cost(importer,entry,saved):
                     raw=native_hour_pulses(importer._historical_pulses,r["start"])
                     if raw and r["start"] not in importer._historical_conflicts:
                         amount=raw[1]/importer._calibration
-                if r["source"]!="recorded_sum" or not same(amount,r["kwh"]):
+                if r["source"] not in ("recorded_sum","verified") or not same(amount,r["kwh"]):
                     raise ValueError("An hour lacks independently verified native energy for cost repair")
             old=r.get("old_sum")
             if r["date"] not in days and (old is None or original is None or not same(old-original,r["increment"])):
@@ -281,7 +282,7 @@ async def reconcile(importer):
             key=candidate_key(plan)
             if not collection_ready(control,key,now):
                 activity(control,"energy",key,now,status="collecting",hours=repair_hours(plan),
-                         added_kwh=plan["added_kwh"],
+                         added_kwh=plan["added_kwh"],redistributed_kwh=plan.get("redistributed_kwh",0),
                          reason="Grouping historical evidence before backup and repair")
                 await _save_cost(importer)
                 return
@@ -306,7 +307,7 @@ async def reconcile(importer):
                     return
                 plan=fresh
                 activity(control,"energy",key,now,status="attempting",hours=repair_hours(plan),
-                         added_kwh=plan["added_kwh"],
+                         added_kwh=plan["added_kwh"],redistributed_kwh=plan.get("redistributed_kwh",0),
                          reason="Complete original native minutes differ from Recorder increments")
                 await _save(importer)
                 backup_id=await manager._backup("before automatic native energy reconciliation")
@@ -327,8 +328,8 @@ async def reconcile(importer):
             clear_failure(control,"energy")
             control.pop("candidate",None)
             activity(control,"energy",key,now,status="complete",hours=repair_hours(plan),
-                     added_kwh=plan["added_kwh"],backup_id=saved["backup_id"],
-                     reason="Original native energy restored and Recorder rows verified")
+                     added_kwh=plan["added_kwh"],redistributed_kwh=plan.get("redistributed_kwh",0),backup_id=saved["backup_id"],
+                     reason="Original native hourly allocation reconciled and Recorder rows verified")
             await _save(importer)
         await _cost_attempt(importer,entry,saved,control,now)
         importer._native_repair_error=None

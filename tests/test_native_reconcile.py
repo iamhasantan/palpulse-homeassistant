@@ -9,7 +9,7 @@ BASE=1798185600
 class NativeReconciliationTests(unittest.TestCase):
     def setUp(self):
         self.pulses={}
-        for i,n in enumerate([3726,2616,2843,2848,2675,3363]):
+        for i,n in enumerate([3726,2616,2843,2848,2675,3363,2987]):
             for m in range(60):
                 self.pulses[BASE+i*H+m*60]=n//60+int(m<n%60)
         self.rows=[{"start":BASE-H,"state":1646.3921875,"sum":12785.669712509602},
@@ -41,6 +41,53 @@ class NativeReconciliationTests(unittest.TestCase):
         self.assertIsNone(build_native_plan(self.rows,self.pulses,CAL,(),BASE+6*H,123))
         self.rows[3]["state"]=10
         self.assertIsNone(self.plan())
+    def allocation_fixture(self, native=(3200,4800,3200,3200), recorded=(3200,2400,5600,3200)):
+        pulses={}
+        rows=[{"start":BASE-H,"state":100.0,"sum":200.0}]
+        state,total=100.0,200.0
+        for i,(a,b) in enumerate(zip(native,recorded)):
+            for m in range(60):
+                pulses[BASE+i*H+m*60]=a//60+int(m<a%60)
+            state+=b/CAL
+            total+=b/CAL
+            rows.append({"start":BASE+i*H,"state":state,"sum":total})
+        return rows,pulses
+    def allocation_plan(self,rows,pulses,conflicts=(),diagnostics=None):
+        return build_native_plan(rows,pulses,CAL,conflicts,rows[-1]["start"],
+                                 round(rows[-1]["state"]*CAL),diagnostics=diagnostics)
+    def test_balanced_adjacent_hours_reallocate_not_add(self):
+        rows,pulses=self.allocation_fixture()
+        diagnostics=[]
+        plan=self.allocation_plan(rows,pulses,diagnostics=diagnostics)
+        self.assertIsNotNone(plan)
+        self.assertEqual(plan["added_kwh"],0)
+        self.assertAlmostEqual(plan["redistributed_kwh"],.75)
+        self.assertEqual([r["kind"] for r in plan["changes"]],["redistribution","redistribution"])
+        self.assertAlmostEqual(plan["changes"][0]["add"],.75)
+        self.assertAlmostEqual(plan["changes"][1]["add"],-.75)
+        self.assertEqual(plan["tail"][-1]["new"],plan["tail"][-1]["old"])
+        self.assertIn("total-preserving",diagnostics[0]["reason"])
+        corrected={r["start"]:dict(r) for r in rows}
+        for row in plan["tail"]:
+            corrected[row["start"]]={"start":row["start"],"state":row["new"][0],"sum":row["new"][1]}
+        self.assertIsNone(self.allocation_plan(list(corrected.values()),pulses))
+    def test_unclosed_under_or_overcount_not_added(self):
+        rows,pulses=self.allocation_fixture()
+        self.assertIsNone(self.allocation_plan(rows,{t:p for t,p in pulses.items() if t<BASE+2*H}))
+        self.assertIsNone(self.allocation_plan(rows,{t:p for t,p in pulses.items() if t<BASE+3*H}))
+        self.assertIsNone(self.allocation_plan(rows,pulses,conflicts={BASE+2*H}))
+    def test_unbalanced_excess_refused_not_partially_added(self):
+        rows,pulses=self.allocation_fixture(recorded=(3200,2400,5800,3200))
+        self.assertIsNone(self.allocation_plan(rows,pulses))
+    def test_raw_total_disagreement_refused(self):
+        rows,pulses=self.allocation_fixture()
+        rows[-2]["state"]+=.05
+        rows[-1]["state"]+=.05
+        self.assertIsNone(self.allocation_plan(rows,pulses))
+    def test_missing_native_minute_refuses_redistribution(self):
+        rows,pulses=self.allocation_fixture()
+        del pulses[BASE+2*H+60]
+        self.assertIsNone(self.allocation_plan(rows,pulses))
     def test_recorded_hours_are_audited(self):
         r=[{"start":BASE+i*H} for i in range(7)]
         self.assertIsNone(next_native_range(r,{},(),BASE,BASE+7*H))
@@ -100,6 +147,28 @@ class NativeRuntimeTests(unittest.IsolatedAsyncioTestCase):
         await runtime._verify_and_write(self.importer,self.saved)
         self.importer._import.assert_not_called()
         self.assertEqual(self.importer._gap_count,0)
+    async def test_signed_repair_uses_existing_journal_and_preserves_live_total(self):
+        scenario=NativeReconciliationTests()
+        rows,pulses=scenario.allocation_fixture()
+        plan=scenario.allocation_plan(rows,pulses)
+        self.rows={r["start"]:dict(r) for r in rows}
+        self.importer._last_hour=rows[-1]["start"]
+        self.importer._last_total=round(rows[-1]["state"]*CAL)
+        self.importer._historical_pulses=pulses
+        self.saved={"status":"prepared","backup_id":"verified-backup","plan":plan}
+        self.importer._native_repair=self.saved
+        old=self.importer._last_total
+        await runtime._verify_and_write(self.importer,self.saved)
+        self.assertEqual(self.saved["status"],"complete")
+        self.assertEqual(self.importer._last_total,old)
+        self.assertEqual(self.rows[rows[-1]["start"]]["sum"],rows[-1]["sum"])
+        self.assertEqual(self.rows[BASE+H]["state"],rows[2]["state"])
+        self.assertAlmostEqual(self.rows[BASE+H]["sum"]-self.rows[BASE]["sum"],1.5)
+        self.assertAlmostEqual(self.rows[BASE+2*H]["sum"]-self.rows[BASE+H]["sum"],1.0)
+        self.assertTrue(self.saved["cost_days"])
+        self.importer._import.reset_mock()
+        await runtime._verify_and_write(self.importer,self.saved)
+        self.importer._import.assert_not_called()
     async def test_unexpected_row_blocks_all_writes(self):
         self.rows[BASE+4*H]["sum"]+=.1
         with self.assertRaisesRegex(ValueError,"Unexpected Recorder energy"):

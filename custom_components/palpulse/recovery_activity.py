@@ -55,5 +55,6 @@ def activity(control, phase, key, now, **fields):
     control["activity"] = rows[-MAX_ACTIVITY:]
 
 def repair_hours(plan):
-    return [{"start":r["start"],"kind":"missing" if r["missing"] else "undercount",
-             "kwh":r["kwh"],"added_kwh":r["add"]} for r in plan["changes"]]
+    return [{"start":r["start"],"kind":r.get("kind","missing" if r["missing"] else "undercount"),
+             "kwh":r["kwh"],"added_kwh":r["add"],
+             **({"old_kwh":r["old_kwh"]} if "old_kwh" in r else {})} for r in plan["changes"]]

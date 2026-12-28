@@ -491,6 +491,7 @@ class PalPulseImporter:
             "native_repair": {key: self._native_repair.get(key) for key in
                               ("status", "rows_verified", "completed_at", "cost_status", "backup_id")},
             "native_repair_added_kwh": self._native_repair.get("plan", {}).get("added_kwh"),
+            "native_repair_redistributed_kwh": self._native_repair.get("plan", {}).get("redistributed_kwh"),
             "native_repair_hours": len(self._native_repair.get("plan", {}).get("changes", [])),
             "native_repair_error": self._native_repair_error,
             "native_recovery_activity": self._native_recovery_control.get("activity", []),
