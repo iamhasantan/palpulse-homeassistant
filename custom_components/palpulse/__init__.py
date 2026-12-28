@@ -319,6 +319,7 @@ class PalPulseImporter:
         self._lock = asyncio.Lock()
         self._records: dict[int, Record] = {}
         self._native_repair = {}
+        self._native_recovery_control = {}
         self._native_repair_error = None
         self._native_reconcile_running = False
         self._native_reconcile_after = 0
@@ -374,6 +375,7 @@ class PalPulseImporter:
             "device_rebase_deadline": self._device_rebase_deadline,
             "device_rebase_count": self._device_rebase_count,
             "native_repair": self._native_repair,
+            "native_recovery_control": self._native_recovery_control,
             "historical_pulses": {str(ts): value for ts, value in self._historical_pulses.items()},
             "historical_conflicts": sorted(self._historical_conflicts),
             "records": {
@@ -385,6 +387,7 @@ class PalPulseImporter:
     async def async_load(self) -> None:
         state = await self._store.async_load() or {}
         self._native_repair = state.get("native_repair") or {}
+        self._native_recovery_control = state.get("native_recovery_control") or {}
         self._calibration = state.get("calibration")
         self._baseline_pulses = state.get("baseline_pulses")
         self._last_hour = state.get("last_hour")
@@ -490,6 +493,9 @@ class PalPulseImporter:
             "native_repair_added_kwh": self._native_repair.get("plan", {}).get("added_kwh"),
             "native_repair_hours": len(self._native_repair.get("plan", {}).get("changes", [])),
             "native_repair_error": self._native_repair_error,
+            "native_recovery_activity": self._native_recovery_control.get("activity", []),
+            "native_recovery_retry": self._native_recovery_control.get("failures", {}),
+            "native_recovery_candidate": self._native_recovery_control.get("candidate"),
             "historical_evidence_minutes": len(self._historical_pulses),
             "historical_evidence_hours": dict(sorted(Counter(ts // HOUR_SECONDS * HOUR_SECONDS for ts in self._historical_pulses).items())),
             "historical_conflict_hours": sorted(self._historical_conflicts),

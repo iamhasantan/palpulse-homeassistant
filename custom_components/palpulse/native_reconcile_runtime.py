@@ -13,6 +13,8 @@ from .const import DOMAIN
 from .gap_repair_runtime import _read_energy
 from .native_reconcile import build_native_plan, matches, same
 from .historical_gap import native_hour_pulses
+from .recovery_activity import (activity, candidate_key, collection_ready, fingerprint,
+                                record_failure, retry_allowed, clear_failure, repair_hours)
 
 _LOGGER = logging.getLogger(__name__)
 INCOMPLETE = ("prepared","writing","verified")
@@ -148,7 +150,7 @@ async def _cost(importer,entry,saved):
     if await _other_work(hass,entry,importer,cost_digest=digest):
         raise ValueError("Another protected historical repair needs review")
     if digest and journal.get("digest")==digest and journal.get("status") in INCOMPLETE:
-        result=await apply_cost_reconciliation(hass,entry,journal["start_date"],journal["end_date"],digest)
+        result=await apply_cost_reconciliation(hass,entry,journal["start_date"],journal["end_date"],digest, automatic_native=True)
     else:
         zone=ZoneInfo(hass.config.time_zone)
         end_day=datetime.now(zone).date().isoformat()
@@ -179,64 +181,133 @@ async def _cost(importer,entry,saved):
         saved["cost_digest"]=plan["digest"]
         saved["cost_status"]="Applying verified dated tariff plan"
         await _save_cost(importer)
-        result=await apply_cost_reconciliation(hass,entry,min(days),end_day,plan["digest"])
+        result=await apply_cost_reconciliation(hass,entry,min(days),end_day,plan["digest"], automatic_native=True)
     saved["cost_status"]="Cost reconciliation verified" if result.get("applied") else "Costs already match"
+    saved["cost_result"]={k:result.get(k) for k in ("applied","changed_hours","backup_id","net_cost_change")}
     saved["cost_days"]=[]
     await _save_cost(importer)
 
+async def _cost_attempt(importer, entry, saved, control, now):
+    if not saved.get("cost_days"):
+        return
+    from .panel_settings import pricing_revision
+    journal=await Store(importer.hass,1,f"{DOMAIN}_cost_reconcile_{importer.mac}").async_load() or {}
+    # A later live hour is not by itself a new reason to create a backup.
+    # New native evidence, tariff changes or committed journal progress are.
+    key=fingerprint([saved.get("cost_days"),saved.get("cost_native"),
+                     pricing_revision(entry.options,importer.hass.config.time_zone),
+                     journal.get("status"),journal.get("rows_committed",0),
+                     sorted(importer._historical_conflicts)])
+    if not retry_allowed(control,"cost",key,now):
+        return
+    activity(control,"cost",key,now,status="attempting",
+             dates=list(saved["cost_days"]),reason="Reprice independently verified energy corrections")
+    await _save_cost(importer)
+    try:
+        await _cost(importer,entry,saved)
+    except Exception as err:
+        saved["cost_status"]=f"Cost correction deferred: {err}"[:300]
+        # A newly prepared journal is part of the same failed attempt; use
+        # its persisted progress for the next retry key.
+        journal=await Store(importer.hass,1,f"{DOMAIN}_cost_reconcile_{importer.mac}").async_load() or {}
+        retry_key=fingerprint([saved.get("cost_days"),saved.get("cost_native"),
+                     pricing_revision(entry.options,importer.hass.config.time_zone),
+                     journal.get("status"),journal.get("rows_committed",0),
+                     sorted(importer._historical_conflicts)])
+        record_failure(control,"cost",retry_key,now,err)
+        activity(control,"cost",key,now,status="deferred",reason=str(err)[:300])
+    else:
+        clear_failure(control,"cost")
+        activity(control,"cost",key,now,status="complete",reason=saved.get("cost_status"),
+                 **saved.get("cost_result",{}))
+    await _save_cost(importer)
+
 async def reconcile(importer):
-    """One automatic job per meter; no overlapping repair or destructive reset."""
+    """Group new corrections; resume protected journals without another backup."""
     if importer._halted or importer._accounted_pulses is None or not hasattr(importer.hass,"config_entries"):
         return
     if getattr(importer,"_native_reconcile_running",False):
         return
-    now=time.monotonic()
-    if now < getattr(importer,"_native_reconcile_after",0):
+    monotonic=time.monotonic()
+    if monotonic < getattr(importer,"_native_reconcile_after",0):
         return
     importer._native_reconcile_running=True
-    importer._native_reconcile_after=now+900
+    importer._native_reconcile_after=monotonic+900
+    now=int(time.time())
+    control=importer._native_recovery_control
+    key=None
     try:
         hass=importer.hass
         entry=_entry(importer)
         if entry is None:
             return
         saved=importer._native_repair
-        if saved.get("status")=="complete" and saved.get("cost_days"):
-            try:
-                await _cost(importer,entry,saved)
-            except Exception as err:
-                saved["cost_status"]=f"Cost correction deferred: {err}"[:300]
-                await _save_cost(importer)
-            # An unpriceable day is not permission to block later independent
-            # energy recovery. An incomplete monetary journal still blocks below.
+        # A partially written cost journal must finish before another energy
+        # repair may change its source. Do not start new pricing while native
+        # evidence is still being consolidated.
+        journal=await Store(hass,1,f"{DOMAIN}_cost_reconcile_{importer.mac}").async_load() or {}
+        if (saved.get("status")=="complete" and saved.get("cost_days")
+                and journal.get("status") in INCOMPLETE
+                and journal.get("digest")==saved.get("cost_digest")):
+            await _cost_attempt(importer,entry,saved,control,now)
+            return
         if await _other_work(hass,entry,importer):
             return
         manager=hass.data.get(f"{DOMAIN}_migration",{}).get(entry.entry_id)
         if manager is None:
             return
         writer=hass.data.get(f"{DOMAIN}_cost",{}).get(entry.entry_id)
-        if pending(importer):
-            await manager._verify_prior_backup(saved["backup_id"])
+        resuming=pending(importer)
+        if resuming:
+            plan=saved["plan"]
+            key=candidate_key(plan)
         else:
             rows,_=await _read_index(importer)
             plan=build_native_plan(rows,importer._historical_pulses,importer._calibration,
                                    importer._historical_conflicts,importer._last_hour,importer._last_total)
             if not plan:
+                if control.pop("candidate",None) is not None:
+                    await _save_cost(importer)
+                if saved.get("status")=="complete":
+                    await _cost_attempt(importer,entry,saved,control,now)
                 return
-            backup_id=await manager._backup("before automatic native energy reconciliation")
-            await manager._verify_prior_backup(backup_id)
+            key=candidate_key(plan)
+            if not collection_ready(control,key,now):
+                activity(control,"energy",key,now,status="collecting",hours=repair_hours(plan),
+                         added_kwh=plan["added_kwh"],
+                         reason="Grouping historical evidence before backup and repair")
+                await _save_cost(importer)
+                return
+        if not retry_allowed(control,"energy",key,now):
+            return
+        # Freeze the selected live tail before creating the backup. Incoming
+        # events wait behind the same importer/writer locks used for repair.
+        # A normal next hour cannot invalidate the plan during backup creation.
         async with AsyncExitStack() as locks:
             await locks.enter_async_context(importer._lock)
             if writer:
                 await locks.enter_async_context(writer._lock)
             if await _other_work(hass,entry,importer):
                 return
-            if not pending(importer):
+            if resuming:
+                await manager._verify_prior_backup(saved["backup_id"])
+            else:
                 rows,_=await _read_index(importer)
                 fresh=build_native_plan(rows,importer._historical_pulses,importer._calibration,
                                          importer._historical_conflicts,importer._last_hour,importer._last_total)
-                if fresh!=plan:
-                    raise ValueError("Recorder or native evidence advanced during backup; retry fresh")
+                if not fresh or candidate_key(fresh)!=key:
+                    return
+                plan=fresh
+                activity(control,"energy",key,now,status="attempting",hours=repair_hours(plan),
+                         added_kwh=plan["added_kwh"],
+                         reason="Complete original native minutes differ from Recorder increments")
+                await _save(importer)
+                backup_id=await manager._backup("before automatic native energy reconciliation")
+                await manager._verify_prior_backup(backup_id)
+                rows,_=await _read_index(importer)
+                if build_native_plan(rows,importer._historical_pulses,importer._calibration,
+                                     importer._historical_conflicts,importer._last_hour,importer._last_total)!=plan:
+                    raise ValueError("Recorder changed outside repair locks during backup; no writes")
                 if saved:
                     await Store(hass,1,f"{DOMAIN}_native_archive_{importer.mac}_{saved.get('completed_at',0)}").async_save(saved)
                 pending_days=list(saved.get("cost_days",[]))
@@ -246,16 +317,21 @@ async def reconcile(importer):
                 importer._native_repair=saved
                 await _save(importer)
             await _verify_and_write(importer,saved)
-        try:
-            await _cost(importer,entry,saved)
-        except Exception as err:
-            saved["cost_status"]=f"Cost correction deferred: {err}"[:300]
-            await _save_cost(importer)
+            clear_failure(control,"energy")
+            control.pop("candidate",None)
+            activity(control,"energy",key,now,status="complete",hours=repair_hours(plan),
+                     added_kwh=plan["added_kwh"],backup_id=saved["backup_id"],
+                     reason="Original native energy restored and Recorder rows verified")
+            await _save(importer)
+        await _cost_attempt(importer,entry,saved,control,now)
+        importer._native_repair_error=None
     except Exception as err:
         importer._native_repair_error=f"{type(err).__name__}: {err}"[:300]
+        if key is not None:
+            record_failure(control,"energy",key,now,err)
+            activity(control,"energy",key,now,status="deferred",reason=str(err)[:300])
+            await _save_cost(importer)
         importer._notify_health()
         _LOGGER.warning("PalPulse automatic native reconciliation deferred: %s",err)
-    else:
-        importer._native_repair_error=None
     finally:
         importer._native_reconcile_running=False

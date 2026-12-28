@@ -246,7 +246,7 @@ class PalPulseCostRecorder:
             self._last_retry_utc = int(time.time())
             self._retry_count += 1
             from .unified_cost_recovery import active_recovery
-            if await active_recovery(self.hass, self.mac):
+            if await active_recovery(self.hass, self.mac) or await self._native_cost_journal_active():
                 self._missing_cost_repair_guidance = (
                     "Protected cost recovery interrupted. Assess and resume in Hourly history."
                 )
@@ -687,7 +687,17 @@ class PalPulseCostRecorder:
             item["finished_utc"] = now
         self._recovery_activity = self._recovery_activity[-50:]
 
+    async def _native_cost_journal_active(self) -> bool:
+        # Only automatic native-cost journals own this additional live-write
+        # guard. Existing b7 journals are recognized by their saved digest.
+        saved = await Store(self.hass, 1, f"{DOMAIN}_cost_reconcile_{self.mac}").async_load() or {}
+        digest = getattr(self.energy_importer, "_native_repair", {}).get("cost_digest")
+        return (saved.get("status") in ("prepared", "writing", "verified")
+                and (bool(saved.get("automatic_native")) or bool(digest and digest == saved.get("digest"))))
+
     async def _drain_pending(self) -> None:
+        if await self._native_cost_journal_active():
+            return  # Retain durable jobs without extending a protected tail.
         from .unified_cost_recovery import active_recovery
         if await active_recovery(self.hass, self.mac):
             # Incoming minute jobs remain durable. Do not extend a cumulative
