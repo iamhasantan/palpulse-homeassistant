@@ -4,14 +4,14 @@ Take a full Home Assistant backup **including Recorder/history** before upgradin
 
 ## Installing or updating
 
-Current testing release: **1.0.2b9** (beta). There is no published stable release. Recommended firmware pairing: **PalPulse ESPHome 1.1**.
+Current testing release: **1.0.2b10** (beta). There is no published stable release. Recommended firmware pairing: **PalPulse ESPHome 1.1**.
 
 1. In Home Assistant Core 2026.11.1 or newer, open **Settings > Marketplace > Add from link**. Add `https://github.com/iamhasantan/palpulse-homeassistant` if you have not already installed it. If you use HACS instead, add the same repository as a custom integration.
-2. Select the 1.0.2b9 prerelease in HACS (enable beta versions or select the version using Redownload if needed). A stable-only Marketplace installer may not offer it. For an existing installation, use the available update rather than deleting and re-creating the integration. Restart Home Assistant afterwards.
+2. Select the 1.0.2b10 prerelease in HACS (enable beta versions or select the version using Redownload if needed). A stable-only Marketplace installer may not offer it. For an existing installation, use the available update rather than deleting and re-creating the integration. Restart Home Assistant afterwards.
 3. Open **Settings > Devices & services > PalPulse for Home Assistant**. Add a service using your physical Powerpal BLE MAC address.
 4. Check **PalPulse live history status** for current events and completed hourly data before selecting the new statistics under your Energy dashboard.
 
-Marketplace installs require a matching published GitHub release and manifest version. Updates may not appear immediately. The 1.0.2b9 release is published as a prerelease; previous GitHub releases are superseded. Keep existing recovery journals, backups and integration settings when upgrading.
+Marketplace installs require a matching published GitHub release and manifest version. Updates may not appear immediately. The 1.0.2b10 release is published as a prerelease; previous GitHub releases are superseded. Keep existing recovery journals, backups and integration settings when upgrading.
 
 ## ESPHome firmware
 

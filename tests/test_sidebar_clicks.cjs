@@ -239,7 +239,7 @@ async function click(fields) {
   assert.ok(panel.shadowRoot.innerHTML.includes('data-tab="migration"'));
   assert.ok(panel.shadowRoot.innerHTML.includes('data-tab="debug"'));
   const sections = [
-    ["overview","Recent energy"],["electricity","Electricity tariff settings"],
+    ["overview","Consumption"],["electricity","Electricity tariff settings"],
     ["history","Recorded hourly history"],["recovery","Recovery activity"],
     ["settings","Connections and dashboard"],["migration","Historical data sources"],
     ["debug","ESPHome and BLE"],["backups","Home Assistant backup"],
@@ -270,6 +270,19 @@ async function click(fields) {
   await click({tab:"migration"});
   assert.ok(panel.shadowRoot.innerHTML.includes('data-setting="legacy_energy_statistic_id"'));
   assert.ok(panel._advancedOpen);
+
+  await click({tab:"overview"});
+  assert.match(panel.shadowRoot.innerHTML,/Today's usage/);
+  assert.match(panel.shadowRoot.innerHTML,/System health/);
+  assert.match(panel.shadowRoot.innerHTML,/data-chart-range="30d"/);
+  await click({chartRange:"7d"});
+  assert.equal(panel._chartRange,"7d");
+  await click({chartRange:"30d"});
+  assert.equal(panel._chartRange,"30d");
+  await click({"mobile-menu":""});
+  assert.equal(panel._mobileMenu,true);
+  await click({tab:"history"});
+  assert.equal(panel._mobileMenu,false);
 
   // ACK is automatically discovered and enabled without manual action setup.
   state.meters[0].energy.ack_enabled = true;

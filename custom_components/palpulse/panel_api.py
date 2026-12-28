@@ -23,6 +23,7 @@ from .const import DOMAIN, CONF_ACK_SERVICE
 from .checkpoint import parse_checkpoint_event, replay_eligible, derive_replay_service
 from .history import normalize_mac
 from .panel_settings import revision, visible_settings, normalize_settings
+from .overview import build_overview, overview_bounds
 
 _LOGGER = logging.getLogger(__name__)
 PANEL_WS_TYPE = "palpulse/panel_info"
@@ -191,6 +192,23 @@ async def _recent_statistics(hass, statistic_ids: tuple[str, str]) -> dict:
     return result
 
 
+async def _overview_statistics(hass, item, now):
+    """Bounded month/30-day read, separate from the existing 72-hour audit."""
+    zone=hass.config.time_zone
+    start,end=overview_bounds(now,zone)
+    ids=item["statistics"]
+    def load():
+        return statistics_during_period(
+            hass,datetime.fromtimestamp(start,timezone.utc),
+            datetime.fromtimestamp(end,timezone.utc),
+            set(ids.values()),"hour",{},{"sum"},
+        )
+    series=await get_instance(hass).async_add_executor_job(load)
+    return build_overview(series.get(ids["energy"],[]),series.get(ids["cost"],[]),
+                          now,zone,item.get("tariff_versions",[]),
+                          bool((item.get("cost") or {}).get("enabled")))
+
+
 @websocket_api.require_admin
 @websocket_api.websocket_command({probatio.Required("type"): PANEL_WS_TYPE})
 @websocket_api.async_response
@@ -269,6 +287,11 @@ async def ws_panel_info(hass, connection, msg) -> None:
             )
         else:
             item["recent_audit"] = {"status": "unavailable"}
+        try:
+            item["overview"] = await _overview_statistics(hass,item,int(time.time()))
+        except Exception as err:
+            _LOGGER.warning("PalPulse overview statistics unavailable: %s",err)
+            item["overview"] = None
         meters.append(item)
     connection.send_result(msg["id"], {"meters": meters, "generated_at": int(time.time())})
 

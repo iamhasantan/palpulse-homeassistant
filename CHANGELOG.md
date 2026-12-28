@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.2b10
+
+Beta for stable-release acceptance testing. Green visual redesign and read-only overview analytics.
+
+### What's Changed
+
+- Match the approved charcoal and electric-green design with a desktop navigation rail, collapsible Advanced menu and mobile navigation. Respect native Home Assistant light/dark surface and text colours.
+- Add recorded today/month energy and cost summaries, same-elapsed-hour comparisons, a clearly labelled monthly cost projection only after seven fully recorded billing days, and 24-hour / 7-day / 30-day consumption ranges.
+- Use bounded Recorder reads and adjacent cumulative sums; missing, duplicate or reset hours remain unknown and incomplete totals are labelled. Local dates use the configured Home Assistant timezone. Fractional-hour day boundaries are not estimated from UTC-hour statistics.
+- Display the configured tariff and scheduled free windows, current system health, and a recovery timeline using actual saved activity. No mock figures, retailer names or firmware versions are hardcoded.
+- Keep existing repair buttons, confirmation, backup and journal protections. No accounting writer, firmware or backup retention changes.
+
 ## 1.0.2b9
 
 Beta for stable-release acceptance testing. Frontend navigation and documentation only.
