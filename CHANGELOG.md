@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.2b13
+
+Beta. Measurement-path diagnostics.
+
+### What's Changed
+
+- Retain bounded firmware checkpoint samples and correlate suspected interruptions with nearby connection and pulse diagnostics.
+- Re-request complete eligible suspect hours after normal recovery work, comparing original native evidence with received replay without treating a match as proof of optical accuracy.
+- Show replay and telemetry correlation details, distinguish recent and displayed incident counts, and retain existing notifications and verified repair safeguards.
+- Add diagnostic regression tests. ESPHome 1.2b1 provides optional additional telemetry; existing firmware remains compatible. Hardware validation is outstanding.
+
 ## 1.0.2b12
 
 Beta. Measurement integrity monitoring.
