@@ -606,8 +606,19 @@ class PalPulseImporter:
                 audit_recorded=True,
             )
             if not requested:
-                self._set_historical_status("No eligible settled hour with incomplete native evidence; checking Recorder reconciliation")
-                return
+                from .measurement_integrity import evidence
+                from .pulse_diagnostics import select_recheck, start_recheck
+                native=evidence(self._historical_pulses,self._records,self._historical_conflicts,now)
+                checks=self._measurement_integrity.setdefault("rechecks",{})
+                requested=select_recheck(self._measurement_integrity.get("incidents",[]),
+                    native,checks,checkpoint["buffer_oldest"],
+                    min(checkpoint["buffer_newest"],checkpoint["ack_timestamp"],
+                        self._last_timestamp,now-2*HOUR_SECONDS-RECOVERY_GRACE_SECONDS),now)
+                if not requested:
+                    self._set_historical_status("No eligible settled hour with incomplete native evidence; checking Recorder reconciliation")
+                    return
+                checks[str(requested[0])]=start_recheck(requested[0],native,now)
+                await self._store.async_save(self._snapshot())
             if requested[1] > checkpoint["ack_timestamp"]:
                 self._set_historical_status("Historical range extends beyond ACK cursor")
                 return
@@ -715,6 +726,8 @@ class PalPulseImporter:
             if samples[-1][0] > self._last_timestamp:
                 self._set_historical_status("Historical batch extends beyond imported cursor")
                 return
+            from .pulse_diagnostics import compare_batch
+            compare_batch(self._measurement_integrity.get("rechecks",{}), samples)
             for stamp, pulses in samples:
                 existing = self._records.get(stamp)
                 if existing is not None:
