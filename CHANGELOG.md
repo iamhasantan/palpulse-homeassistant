@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.2b14
+
+Beta. Downloadable troubleshooting evidence.
+
+### What's Changed
+
+- Download a per-meter ZIP from Recovery or Advanced > Debug > Measurement integrity.
+- Include native minute pulses and pending counters, historical replay comparisons, incident details, firmware checkpoint samples, delivery counters, ledger and recent Recorder energy/cost and anonymised device statistics.
+- Retain additional checkpoint and ACK counters in new telemetry samples. Existing snapshots remain compatible.
+- Admin-only, bounded, read-only export, with credential and identifier exclusion, partial read-error reporting and regression tests. Raw BLE logs and unavailable historical telemetry are not included. Review energy usage before sharing.
+
 ## 1.0.2b13
 
 Beta. Measurement-path diagnostics.

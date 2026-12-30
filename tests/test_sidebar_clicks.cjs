@@ -75,6 +75,8 @@ const sandbox = {
   setTimeout() { return 1; },
   Date,
   Intl,
+  atob: value => Buffer.from(value, 'base64').toString('binary'),
+  Uint8Array,
   console,
 };
 
@@ -135,6 +137,9 @@ const fakeHass = {
   },
   async callWS(message) {
     effects.webSocket.push(message);
+    if (message.type === "palpulse/download_diagnostics") {
+      return {filename:"palpulse-diagnostics-test.zip",base64:"UEs="};
+    }
     if (message.type === "palpulse/panel_info") {
       return state;
     }
@@ -444,6 +449,12 @@ async function click(fields) {
     { href: "blob:palpulse-test", name: "palpulse-hourly-audit.csv" },
   ]);
   assert.ok(effects.blobs[0].parts.join("").includes("0.8,0.18"));
+  await click({tab:"recovery"});
+  assert.match(panel.shadowRoot.innerHTML,/Download diagnostics ZIP/);
+  await click({diagnostics:""});
+  assert.deepEqual(effects.downloads.at(-1),{href:"blob:palpulse-test",name:"palpulse-diagnostics-test.zip"});
+  assert.equal(effects.blobs.at(-1).options.type,"application/zip");
+  assert.equal(effects.webSocket.at(-1).type,"palpulse/download_diagnostics");
 
   await click({ backup: "" });
   assert.equal(effects.service[0].domain, "backup");
