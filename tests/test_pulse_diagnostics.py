@@ -1,7 +1,7 @@
 import unittest
 import test_importer
 from custom_components.palpulse.pulse_diagnostics import (
-    FIELDS, parse_counters, remember_checkpoint, correlate,
+    capture_incidents, FIELDS, parse_counters, remember_checkpoint, correlate,
     select_recheck, start_recheck, compare_batch,
 )
 
@@ -12,8 +12,25 @@ class PulseDiagnosticsTests(unittest.TestCase):
         self.assertIsNone(parse_counters({}))
         data = {"diagnostic_"+k: "12" for k in FIELDS}
         self.assertEqual(parse_counters(data)["disconnects"], 12)
+        data["diagnostic_rssi"] = "-65"
+        data["diagnostic_battery"] = "255"
+        self.assertEqual(parse_counters(data)["rssi"], -65)
+        self.assertNotIn("battery",parse_counters(data))
         data["diagnostic_records"] = "-1"
         self.assertIsNone(parse_counters(data))
+
+    def test_capture_retains_context_without_inventing_minutes(self):
+        incident = {"kind":"low_pulse","id":"low","start":H,"end":H+1800}
+        original = {H-900:5,H:0,H+1800:7}
+        samples = [{"at":H,"uptime_ms":100}]
+        first = capture_incidents({}, [incident], original, samples, H+1900)
+        self.assertEqual(first["low"]["native"], [[t,p] for t,p in sorted(original.items())])
+        self.assertFalse(first["low"]["post_window_elapsed"])
+        second = capture_incidents(first,[incident],{H+2000:9},[],H+2800)
+        self.assertEqual(len(second["low"]["native"]),4)
+        self.assertTrue(second["low"]["post_window_elapsed"])
+        self.assertEqual(second["low"]["samples"],samples)
+        self.assertEqual(capture_incidents(second,[],{},[],H+32*86400),{})
 
     def test_correlation_requires_brackets_and_continuous_uptime(self):
         a = {k: 10 for k in FIELDS}

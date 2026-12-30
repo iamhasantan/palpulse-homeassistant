@@ -310,6 +310,7 @@ async def ws_panel_info(hass, connection, msg) -> None:
 @websocket_api.websocket_command({
     probatio.Required("type"): "palpulse/download_diagnostics",
     probatio.Required("entry_id"): str,
+    probatio.Optional("include_device_mapping", default=False): bool,
 })
 @websocket_api.async_response
 async def ws_download_diagnostics(hass, connection, msg) -> None:
@@ -356,7 +357,7 @@ async def ws_download_diagnostics(hass, connection, msg) -> None:
             devices = {}
             errors["device_statistics"] = type(err).__name__
         result = await hass.async_add_executor_job(build_zip, data, recorder, devices, errors,
-                                                    now, None, hass.config.time_zone)
+                                                    now, None, hass.config.time_zone, msg.get("include_device_mapping", False))
         connection.send_result(msg["id"], result)
     except Exception:
         _LOGGER.exception("PalPulse diagnostic export failed")
