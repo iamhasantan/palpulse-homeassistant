@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.2b15
+
+Beta. Incident-focused evidence capture.
+
+- Preserve original native minute and sampled firmware context from 15 minutes before suspected interruptions until 15 minutes after, capped at 12 hours per incident, 12 incidents and 30 days. Missing observations remain missing.
+- Support optional ESPHome 1.2b2 battery, RSSI and raw measurement-prefix telemetry. Older firmware remains compatible.
+- Add incident duration, device excess totals and explicit opt-in device statistic mapping in diagnostic ZIP schema 2; default remains anonymised.
+- Keep measurement alerts and replay comparisons read-only. No estimated energy, accounting, NVS, or backup policy changes.
+
 ## 1.0.2b14
 
 Beta. Downloadable troubleshooting evidence.

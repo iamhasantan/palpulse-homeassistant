@@ -500,7 +500,7 @@ class PalPulseImporter:
             "native_repair_hours": len(self._native_repair.get("plan", {}).get("changes", [])),
             "native_repair_error": self._native_repair_error,
             "measurement_integrity": {**{k:v for k,v in self._measurement_integrity.items()
-                                          if k not in ("checkpoint_samples", "rechecks")},
+                                          if k not in ("checkpoint_samples", "rechecks", "incident_captures")},
                 "recent_count": sum(r["end"]>=int(time.time())-MAX_BACKFILL_AGE
                                     for r in self._measurement_integrity.get("incidents",[])),
                 "active_count": sum(r.get("status")=="ongoing" and r["end"]>=int(time.time())-900

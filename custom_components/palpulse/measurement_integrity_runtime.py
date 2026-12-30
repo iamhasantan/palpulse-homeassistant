@@ -6,7 +6,7 @@ import logging
 import time
 
 from .const import DOMAIN
-from .pulse_diagnostics import remember_checkpoint, correlate
+from .pulse_diagnostics import remember_checkpoint, correlate, capture_incidents
 from .measurement_integrity import (evidence, low_pulse_intervals, device_sources,
                                      device_intervals, merge_incidents, HISTORY_AGE, HOUR)
 
@@ -109,7 +109,9 @@ async def scan(importer):
                                            "minutes":len(v["received"])}
                                           for k,v in sorted(checks.items())
                                           if int(k)<incident["end"] and int(k)+HOUR>incident["start"]]
-            state={"incidents":incidents,"last_checked":now,
+            captures=capture_incidents(importer._measurement_integrity.get("incident_captures",{}),
+                                       incidents,data,samples,now)
+            state={"incident_captures":captures,"incidents":incidents,"last_checked":now,
                    "native_minutes":len(data),"device_check":status,
                    "checkpoint_samples":samples,"rechecks":checks}
             importer._measurement_integrity=state

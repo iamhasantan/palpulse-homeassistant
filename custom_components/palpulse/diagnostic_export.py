@@ -11,7 +11,7 @@ import math
 from pathlib import Path
 import zipfile
 
-from .pulse_diagnostics import FIELDS
+from .pulse_diagnostics import FIELDS, OPTIONAL_FIELDS, CAPTURE_MAX_INCIDENTS, CAPTURE_MAX_MINUTES
 
 AGE = 7 * 86400
 HOUR = 3600
@@ -93,7 +93,15 @@ def snapshot(importer, checkpoint, delivery, history_delivery, now):
                  "checkpoint_dirty", "replay_fault", "reliable_history", "history_events", "received_at")
     delivery_keys = ("received_count", "rejected_count", "last_event_at", "last_valid_at",
                      "accepted_count", "dropped_count", "queue_size", "last_received_at")
+    captures = []
+    for capture in sorted(q.get("incident_captures", {}).values(), key=lambda r:r["end"])[-CAPTURE_MAX_INCIDENTS:]:
+        captures.append({**numbers(capture, ("start","end","captured_until","truncated","post_window_elapsed")),
+                         "native": [[t,p] for t,p in capture["native"][:CAPTURE_MAX_MINUTES]
+                                    if isinstance(t,int) and isinstance(p,int) and 0<=p<=65535],
+                         "samples": [numbers(row, ("at", *FIELDS, *OPTIONAL_FIELDS, *cp_fields))
+                                     for row in capture["samples"][:CAPTURE_MAX_MINUTES]]})
     return {
+        "captures": captures,
         "ledger": numbers(s, ("calibration", "baseline_pulses", "last_hour", "last_timestamp",
                                "last_total", "halted", "accounted_pulses", "sum_offset",
                                "last_reconciled_at", "gap_count", "sparse_recovered_count",
@@ -101,9 +109,9 @@ def snapshot(importer, checkpoint, delivery, history_delivery, now):
                                "device_rebase_count")),
         "conflicts": sorted(t for t in s.get("historical_conflicts", []) if t+HOUR>=cutoff),
         "incidents": incidents, "rechecks": checks, "pulses": pulses,
-        "samples": [numbers(row, ("at", *FIELDS, *cp_fields)) for row in q.get("checkpoint_samples", [])[-2100:]
+        "samples": [numbers(row, ("at", *FIELDS, *OPTIONAL_FIELDS, *cp_fields)) for row in q.get("checkpoint_samples", [])[-2100:]
                     if row.get("at", 0)>=cutoff],
-        "checkpoint": {**numbers(cp, cp_fields), "diagnostic": numbers(cp.get("diagnostic") or {}, FIELDS)},
+        "checkpoint": {**numbers(cp, cp_fields), "diagnostic": numbers(cp.get("diagnostic") or {}, (*FIELDS, *OPTIONAL_FIELDS))},
         "checkpoint_delivery": numbers(delivery or {}, delivery_keys),
         "history_delivery": numbers(history_delivery or {}, delivery_keys),
         "last_scan": numbers(q, ("last_checked", "native_minutes")),
@@ -112,7 +120,7 @@ def snapshot(importer, checkpoint, delivery, history_delivery, now):
     }
 
 
-def build_zip(data, recorder, devices, errors, now, ha_version, tz):
+def build_zip(data, recorder, devices, errors, now, ha_version, tz, include_device_mapping=False):
     """Compress detached data off the event loop; no file system writes."""
     if ha_version is None:
         try:
@@ -123,19 +131,21 @@ def build_zip(data, recorder, devices, errors, now, ha_version, tz):
     with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as z:
         def put(name, obj):
             z.writestr(name, json.dumps(obj, indent=2, allow_nan=False))
-        put("manifest.json", {"schema": 1, "palpulse_version": VERSION,
+        put("manifest.json", {"schema": 2, "palpulse_version": VERSION,
              "home_assistant_version": ha_version, "timezone": tz, "generated_utc": utc(now),
              "native_window_start_utc": utc(now-AGE), "scope": "selected meter only",
              "read_errors": errors, "native_rows": len(data["pulses"]),
-             "firmware_samples": len(data["samples"]), "rechecks": len(data["rechecks"])})
+             "firmware_samples": len(data["samples"]), "rechecks": len(data["rechecks"]),
+             "incident_captures": len(data["captures"]), "device_mapping_included": include_device_mapping})
         z.writestr("README.txt", "PalPulse diagnostic export. UTC timestamps are Unix seconds unless labelled otherwise.\n"
                    "Native minutes include original retained and pending records separately; blanks mean unavailable, never zero.\n"
                    "Recorder and device reads occur after the ledger snapshot and may have advanced. Device labels are anonymous within this export.\n"
                    "Firmware checkpoint counters are derived from received measurements, not an independent optical counter.\n"
-                   "Matching replay does not prove optical accuracy. Raw BLE logs, RSSI, battery history and pre-upgrade telemetry are not included.\n"
-                   "No credentials, MAC, entity names, full logs, backups or unrelated state included. Usage patterns and cost data remain private; review before sharing.\n")
+                   "Matching replay does not prove optical accuracy. Optional firmware samples include bounded raw measurement prefixes, age, RSSI and battery when reported. These are sampled, not a complete packet trace; pre-upgrade telemetry cannot be recovered.\n"
+                   "No credentials, meter MAC, full logs, backups or unrelated state included. Device statistic identifiers are included only if explicitly requested. Usage patterns and cost data remain private; review before sharing.\n")
         put("measurement_incidents.json", {"incidents": data["incidents"], "last_scan": data["last_scan"]})
         put("historical_rechecks.json", data["rechecks"])
+        put("incident_captures.json", data["captures"])
         put("firmware_checkpoint.json", {"latest": data["checkpoint"], "samples": data["samples"],
               "checkpoint_delivery": data["checkpoint_delivery"], "history_delivery": data["history_delivery"]})
         put("ledger.json", {"counters": data["ledger"], "conflicting_hours": data["conflicts"], "repair": data["repair"]})
@@ -153,6 +163,8 @@ def build_zip(data, recorder, devices, errors, now, ha_version, tz):
                 aliases[sid] = f"device_{len(aliases)+1:03d}"
             anonymous[aliases[sid]] = safe_rows(rows, (now-AGE)//HOUR*HOUR-HOUR, now//HOUR*HOUR)
         put("device_hourly.json", anonymous)
+        if include_device_mapping:
+            put("device_mapping.json", {v:k for k,v in aliases.items()})
     raw = out.getvalue()
     if len(raw) > MAX_ZIP:
         raise ValueError("Diagnostic archive exceeds size limit")

@@ -7,12 +7,50 @@ FIELDS = ("uptime_ms", "connections", "disconnects", "timeouts", "records",
           "zero_records", "invalid_records", "live_packets")
 
 
+OPTIONAL_FIELDS = {"rssi": (-127, 20), "battery": (0, 100),
+                   "history_raw_lo": (0, 2**32-1), "history_raw_hi": (0, 65535),
+                   "history_raw_len": (1, 65535), "history_raw_age_ms": (0, 2**32-1),
+                   "live_raw_lo": (0, 2**32-1), "live_raw_len": (1, 65535),
+                   "live_raw_age_ms": (0, 2**32-1)}
+CAPTURE_PAD = 900
+CAPTURE_MAX_MINUTES = 720
+CAPTURE_MAX_INCIDENTS = 12
+CAPTURE_AGE = 30 * 86400
+
+
+def capture_incidents(previous, incidents, native, samples, now):
+    """Retain observed context only; bounded first 12 hours, 12 incidents, 30 days."""
+    captures = {k: v for k, v in previous.items() if v["end"] >= now-CAPTURE_AGE}
+    for r in incidents:
+        if r["kind"] != "low_pulse" or r["end"] < now-AGE:
+            continue
+        start, end = r["start"]-CAPTURE_PAD, r["end"]+CAPTURE_PAD
+        limit = min(end, start+CAPTURE_MAX_MINUTES*60)
+        old = captures.get(r["id"], {})
+        pulses = {int(t): p for t,p in old.get("native", []) if start<=int(t)<limit}
+        pulses.update({t:p for t,p in native.items() if start<=t<limit and t not in pulses})
+        telemetry = {s["at"]: s for s in old.get("samples", []) if start<=s["at"]<limit}
+        telemetry.update({s["at"]: dict(s) for s in samples if start<=s["at"]<limit})
+        captures[r["id"]] = {"start":start,"end":end,"captured_until":limit,
+                             "truncated":limit<end,"post_window_elapsed":now>=end,
+                             "native":[[t,p] for t,p in sorted(pulses.items())][:CAPTURE_MAX_MINUTES],
+                             "samples":[telemetry[t] for t in sorted(telemetry)[:CAPTURE_MAX_MINUTES]]}
+    return dict(sorted(captures.items(),key=lambda kv:kv[1]["end"])[-CAPTURE_MAX_INCIDENTS:])
+
+
 def parse_counters(data):
     """Optional telemetry must not invalidate an otherwise valid checkpoint."""
     try:
         values = {k: int(data["diagnostic_" + k]) for k in FIELDS}
         if not all(0 <= v < 2**32 for v in values.values()):
             return None
+        for key, (lo, hi) in OPTIONAL_FIELDS.items():
+            try:
+                value = int(data["diagnostic_"+key])
+                if lo <= value <= hi:
+                    values[key] = value
+            except (KeyError, ValueError, TypeError, OverflowError):
+                pass
         return values
     except (KeyError, ValueError, TypeError, OverflowError):
         return None
