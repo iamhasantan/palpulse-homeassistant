@@ -59,7 +59,9 @@ def parse_checkpoint_event(data: dict, meter: str, *, now: int | None = None) ->
             return None
         if not flags["reliable_history"] and (ack or ack_pulses):
             return None
+        from .pulse_diagnostics import parse_counters
         return {
+            "diagnostic": parse_counters(data),
             "checkpoint_timestamp": checkpoint,
             "total_pulses": counter,
             "ack_timestamp": ack,
