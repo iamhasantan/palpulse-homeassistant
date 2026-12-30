@@ -1,7 +1,7 @@
 import unittest
 import test_importer
 from custom_components.palpulse.pulse_diagnostics import (
-    capture_incidents, FIELDS, parse_counters, remember_checkpoint, correlate,
+    panel_evidence, capture_incidents, FIELDS, parse_counters, remember_checkpoint, correlate,
     select_recheck, start_recheck, compare_batch,
 )
 
@@ -31,6 +31,14 @@ class PulseDiagnosticsTests(unittest.TestCase):
         self.assertTrue(second["low"]["post_window_elapsed"])
         self.assertEqual(second["low"]["samples"],samples)
         self.assertEqual(capture_incidents(second,[],{},[],H+32*86400),{})
+
+    def test_panel_evidence_is_bounded_and_allowlisted(self):
+        s = {"checkpoint_samples": [{"at":H-60,"rssi":-65,"private":"secret"},
+                                    {"at":H-8*86400,"battery":99}]}
+        result = panel_evidence(s,3200,H)
+        self.assertEqual(result["samples"],[{"at":H-60,"rssi":-65}])
+        self.assertEqual(result["calibration"],3200)
+        self.assertEqual(result["captures"],{})
 
     def test_correlation_requires_brackets_and_continuous_uptime(self):
         a = {k: 10 for k in FIELDS}

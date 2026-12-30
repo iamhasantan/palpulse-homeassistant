@@ -247,7 +247,7 @@ async function click(fields) {
     ["overview","Consumption"],["electricity","Electricity tariff settings"],
     ["history","Recorded hourly history"],["recovery","Recovery activity"],
     ["settings","Connections and dashboard"],["migration","Historical data sources"],
-    ["debug","ESPHome and BLE"],["backups","Home Assistant backup"],
+    ["debug","Measurement pipeline"],["backups","Home Assistant backup"],
   ];
   for (const [tab,heading] of sections) {
     await click({tab});
@@ -255,7 +255,12 @@ async function click(fields) {
     assert.ok(panel.shadowRoot.innerHTML.includes(heading),tab+" did not render");
   }
   await click({tab:"debug"});
-  await click({debugSection:"ble"});
+  await click({debugSection:"connection"});
+  assert.ok(panel.shadowRoot.innerHTML.includes("Connection history"));
+  assert.ok(panel.shadowRoot.innerHTML.includes("Not reported"));
+  await click({diagRange:"7d"});
+  assert.equal(panel._diagRange,"7d");
+  await click({debugSection:"recording"});
   assert.ok(panel.shadowRoot.innerHTML.includes("ESP32 checkpoint"));
   await click({debugSection:"transport"});
   assert.ok(panel.shadowRoot.innerHTML.includes('data-setting="history_ack_service"'));
@@ -263,6 +268,33 @@ async function click(fields) {
   assert.ok(panel.shadowRoot.innerHTML.includes("Historical replay diagnostics"));
   await click({debugSection:"tools"});
   assert.ok(panel.shadowRoot.innerHTML.includes("Historical cost reconciliation"));
+  // Every original Debug entry point still resolves to all original evidence.
+  const oldDebugTargets = [
+    ["ble","connection",["Connection history","View ESP32 checkpoint and acknowledgement details"]],
+    ["transport","recording",["Transport and acknowledgements",'data-setting="history_ack_service"','data-settings-save']],
+    ["energy","recording",["Historical replay diagnostics","Hourly allocation integrity","ESP32 checkpoint"]],
+    ["measurement","measurements",["All measurement evidence and replay details","Stored native minutes inspected"]],
+    ["cost","recording",["Cost recording diagnostics"]],
+    ["recovery","activity",["Automatic recovery activity","Cost recovery activity"]],
+    ["tools","tools",["Historical gap recovery","Historical cost reconciliation","data-cost-preview"]],
+  ];
+  const beforeNavigation = effects.webSocket.length;
+  for (const [target, expectedTab, evidence] of oldDebugTargets) {
+    await click({tab:"debug",openSection:target});
+    assert.equal(panel._diagTab,expectedTab, "legacy target "+target);
+    for (const label of evidence) assert.ok(panel.shadowRoot.innerHTML.includes(label),target+" lost "+label);
+    assert.ok(panel.shadowRoot.innerHTML.includes("Download diagnostics ZIP"),"export unavailable in "+target);
+    assert.ok(panel.shadowRoot.innerHTML.includes("Download ZIP with device names"),"identified export unavailable in "+target);
+  }
+  assert.equal(effects.webSocket.length,beforeNavigation,"diagnostics navigation must not invoke writes");
+  await click({tab:"debug",openSection:"ble"});
+  await click({debugSection:"recording"});
+  assert.ok(panel.shadowRoot.innerHTML.includes("ESP32 checkpoint"));
+  // Conditional energy repair action must remain present in the protected tools.
+  state.meters[0].energy_gap_previews=[{gap_start:1794412800,missing_kwh:0.8}];
+  await click({debugSection:"tools"});
+  assert.ok(panel.shadowRoot.innerHTML.includes('data-repair-gap="1794412800"'));
+  delete state.meters[0].energy_gap_previews;
   await click({advanced:""});
   assert.equal(panel._tab,"overview");
   assert.ok(!panel.shadowRoot.innerHTML.includes('data-tab="migration"'));
@@ -306,6 +338,14 @@ async function click(fields) {
   assert.match(panel.shadowRoot.innerHTML,/Suspect/);
   await click({tab:"debug",openSection:"measurement"});
   assert.match(panel.shadowRoot.innerHTML,/Stored native minutes inspected/);
+  assert.match(panel.shadowRoot.innerHTML,/Incident details/);
+  assert.match(panel.shadowRoot.innerHTML,/No retained incident capture/);
+  await click({diagIncident:"low_pulse_1794412800"});
+  assert.equal(panel._diagIncident,"low_pulse_1794412800");
+  await click({debugSection:"activity"});
+  await click({diagActivity:"measurements"});
+  assert.match(panel.shadowRoot.innerHTML,/Suspected pulse interruption/);
+  assert.equal(panel._diagActivity,"measurements");
   delete state.meters[0].energy.measurement_integrity;
 
   // ACK is automatically discovered and enabled without manual action setup.

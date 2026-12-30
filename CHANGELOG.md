@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.2b16
+
+Beta. Diagnostics control centre redesign.
+
+- Replace nested Debug accordions with Summary, Connection, Measurements, Recording, Activity and protected Tools tabs.
+- Add evidence-based pipeline status, real sampled BLE RSSI and battery charts with 24-hour and seven-day ranges, selectable incidents and aligned retained native pulse/power charts.
+- Add filterable observed activity, permanent anonymised/identified ZIP export, responsive theme-aware layout and preserved deep links to existing guarded actions.
+- No synthetic data, energy/cost accounting, NVS or backup changes. Historical Wi-Fi, 30-day general signal history and manually recorded intervention markers are not collected by this release.
+
+
 ## 1.0.2b15
 
 Beta. Incident-focused evidence capture.
