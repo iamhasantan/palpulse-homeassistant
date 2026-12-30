@@ -268,6 +268,33 @@ async function click(fields) {
   assert.ok(panel.shadowRoot.innerHTML.includes("Historical replay diagnostics"));
   await click({debugSection:"tools"});
   assert.ok(panel.shadowRoot.innerHTML.includes("Historical cost reconciliation"));
+  // Every original Debug entry point still resolves to all original evidence.
+  const oldDebugTargets = [
+    ["ble","connection",["Connection history","View ESP32 checkpoint and acknowledgement details"]],
+    ["transport","recording",["Transport and acknowledgements",'data-setting="history_ack_service"','data-settings-save']],
+    ["energy","recording",["Historical replay diagnostics","Hourly allocation integrity","ESP32 checkpoint"]],
+    ["measurement","measurements",["All measurement evidence and replay details","Stored native minutes inspected"]],
+    ["cost","recording",["Cost recording diagnostics"]],
+    ["recovery","activity",["Automatic recovery activity","Cost recovery activity"]],
+    ["tools","tools",["Historical gap recovery","Historical cost reconciliation","data-cost-preview"]],
+  ];
+  const beforeNavigation = effects.webSocket.length;
+  for (const [target, expectedTab, evidence] of oldDebugTargets) {
+    await click({tab:"debug",openSection:target});
+    assert.equal(panel._diagTab,expectedTab, "legacy target "+target);
+    for (const label of evidence) assert.ok(panel.shadowRoot.innerHTML.includes(label),target+" lost "+label);
+    assert.ok(panel.shadowRoot.innerHTML.includes("Download diagnostics ZIP"),"export unavailable in "+target);
+    assert.ok(panel.shadowRoot.innerHTML.includes("Download ZIP with device names"),"identified export unavailable in "+target);
+  }
+  assert.equal(effects.webSocket.length,beforeNavigation,"diagnostics navigation must not invoke writes");
+  await click({tab:"debug",openSection:"ble"});
+  await click({debugSection:"recording"});
+  assert.ok(panel.shadowRoot.innerHTML.includes("ESP32 checkpoint"));
+  // Conditional energy repair action must remain present in the protected tools.
+  state.meters[0].energy_gap_previews=[{gap_start:1794412800,missing_kwh:0.8}];
+  await click({debugSection:"tools"});
+  assert.ok(panel.shadowRoot.innerHTML.includes('data-repair-gap="1794412800"'));
+  delete state.meters[0].energy_gap_previews;
   await click({advanced:""});
   assert.equal(panel._tab,"overview");
   assert.ok(!panel.shadowRoot.innerHTML.includes('data-tab="migration"'));
