@@ -23,7 +23,10 @@ def remember_checkpoint(previous, checkpoint, now):
     if checkpoint and checkpoint.get("diagnostic") and now - 300 <= checkpoint["received_at"] <= now:
         at = checkpoint["received_at"]
         if not samples or samples[-1]["at"] < at:
-            samples.append({"at": at, **checkpoint["diagnostic"]})
+            samples.append({"at": at, **checkpoint["diagnostic"], **{
+                k: checkpoint[k] for k in ("checkpoint_timestamp", "total_pulses", "ack_timestamp",
+                    "ack_total_pulses", "queue_size", "buffer_oldest", "buffer_newest", "ble_connected",
+                    "nvs_ready", "checkpoint_dirty", "replay_fault") if k in checkpoint}})
     return samples[-2100:]
 
 
