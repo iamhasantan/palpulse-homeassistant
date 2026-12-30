@@ -455,6 +455,9 @@ async function click(fields) {
   assert.deepEqual(effects.downloads.at(-1),{href:"blob:palpulse-test",name:"palpulse-diagnostics-test.zip"});
   assert.equal(effects.blobs.at(-1).options.type,"application/zip");
   assert.equal(effects.webSocket.at(-1).type,"palpulse/download_diagnostics");
+  assert.equal(effects.webSocket.at(-1).include_device_mapping,false);
+  await click({diagnostics:"identified"});
+  assert.equal(effects.webSocket.at(-1).include_device_mapping,true);
 
   await click({ backup: "" });
   assert.equal(effects.service[0].domain, "backup");
