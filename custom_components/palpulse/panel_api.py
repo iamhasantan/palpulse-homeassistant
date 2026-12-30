@@ -350,6 +350,8 @@ async def ws_download_diagnostics(hass, connection, msg) -> None:
             errors["recorder"] = type(err).__name__
         try:
             devices, _ = await _device_series(importer, now)
+            if not devices:
+                errors["device_statistics"] = "No eligible device statistics returned"
         except Exception as err:
             devices = {}
             errors["device_statistics"] = type(err).__name__
