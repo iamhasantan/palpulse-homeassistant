@@ -231,6 +231,10 @@ async def ws_panel_info(hass, connection, msg) -> None:
             enabled = False
             reason = "Matching ESPHome replay action not installed. Check firmware and ACK action setup."
         item["checkpoint"] = checkpoint
+        from .pulse_diagnostics import panel_evidence
+        async with importer._lock:
+            item["diagnostic_evidence"] = panel_evidence(
+                importer._measurement_integrity, importer._calibration, int(time.time()))
         item["checkpoint_delivery"] = hass.data.get(f"{DOMAIN}_checkpoint_delivery", {}).get(entry_id)
         item["history_delivery"] = hass.data.get(f"{DOMAIN}_history_delivery", {}).get(entry_id)
         try:

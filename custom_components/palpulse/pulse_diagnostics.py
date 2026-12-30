@@ -123,3 +123,26 @@ def compare_batch(checks, samples):
             check["different_minutes"] = sum(seen[t] != p for t, p in check["expected"].items())
             check["status"] = "different" if check["different_minutes"] else "matched"
     return checks
+
+
+
+def panel_evidence(state, calibration, now):
+    """Bounded read-only chart data; no extrapolation or missing-as-zero."""
+    def samples(rows, limit):
+        return [{k: row[k] for k in ("at", "rssi", "battery", "uptime_ms",
+                                    "connections", "disconnects", "timeouts", "ble_connected")
+                 if k in row} for row in rows[-limit:]]
+    captures = {}
+    for key, capture in sorted(state.get("incident_captures", {}).items(),
+                               key=lambda item: item[1]["end"])[-CAPTURE_MAX_INCIDENTS:]:
+        if capture["end"] < now-CAPTURE_AGE:
+            continue
+        captures[key] = {"start": capture["start"], "end": capture["end"],
+                         "truncated": capture["truncated"],
+                         "post_window_elapsed": capture["post_window_elapsed"],
+                         "native": capture["native"][:CAPTURE_MAX_MINUTES],
+                         "samples": samples(capture["samples"], CAPTURE_MAX_MINUTES)}
+    return {"calibration": calibration,
+            "samples": samples([s for s in state.get("checkpoint_samples", [])
+                                if now-AGE <= s["at"] <= now], 2100),
+            "captures": captures}

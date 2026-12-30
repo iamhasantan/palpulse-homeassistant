@@ -247,7 +247,7 @@ async function click(fields) {
     ["overview","Consumption"],["electricity","Electricity tariff settings"],
     ["history","Recorded hourly history"],["recovery","Recovery activity"],
     ["settings","Connections and dashboard"],["migration","Historical data sources"],
-    ["debug","ESPHome and BLE"],["backups","Home Assistant backup"],
+    ["debug","Measurement pipeline"],["backups","Home Assistant backup"],
   ];
   for (const [tab,heading] of sections) {
     await click({tab});
@@ -255,7 +255,12 @@ async function click(fields) {
     assert.ok(panel.shadowRoot.innerHTML.includes(heading),tab+" did not render");
   }
   await click({tab:"debug"});
-  await click({debugSection:"ble"});
+  await click({debugSection:"connection"});
+  assert.ok(panel.shadowRoot.innerHTML.includes("Connection history"));
+  assert.ok(panel.shadowRoot.innerHTML.includes("Not reported"));
+  await click({diagRange:"7d"});
+  assert.equal(panel._diagRange,"7d");
+  await click({debugSection:"recording"});
   assert.ok(panel.shadowRoot.innerHTML.includes("ESP32 checkpoint"));
   await click({debugSection:"transport"});
   assert.ok(panel.shadowRoot.innerHTML.includes('data-setting="history_ack_service"'));
@@ -306,6 +311,14 @@ async function click(fields) {
   assert.match(panel.shadowRoot.innerHTML,/Suspect/);
   await click({tab:"debug",openSection:"measurement"});
   assert.match(panel.shadowRoot.innerHTML,/Stored native minutes inspected/);
+  assert.match(panel.shadowRoot.innerHTML,/Incident details/);
+  assert.match(panel.shadowRoot.innerHTML,/No retained incident capture/);
+  await click({diagIncident:"low_pulse_1794412800"});
+  assert.equal(panel._diagIncident,"low_pulse_1794412800");
+  await click({debugSection:"activity"});
+  await click({diagActivity:"measurements"});
+  assert.match(panel.shadowRoot.innerHTML,/Suspected pulse interruption/);
+  assert.equal(panel._diagActivity,"measurements");
   delete state.meters[0].energy.measurement_integrity;
 
   // ACK is automatically discovered and enabled without manual action setup.
