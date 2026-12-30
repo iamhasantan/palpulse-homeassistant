@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 import logging
 import time
 
+from .const import DOMAIN
+from .pulse_diagnostics import remember_checkpoint, correlate
 from .measurement_integrity import (evidence, low_pulse_intervals, device_sources,
                                      device_intervals, merge_incidents, HISTORY_AGE, HOUR)
 
@@ -92,8 +94,24 @@ async def scan(importer):
             observations=[r for r in observations if not any(
                 h<r["end"] and h+HOUR>r["start"] for h in conflicts)]
             incidents=merge_incidents(previous,observations,now)
+            hass_data=getattr(importer.hass,"data",{})
+            entry_id=next((k for k,v in hass_data.get(DOMAIN,{}).items() if v is importer),None)
+            checkpoint=hass_data.get(f"{DOMAIN}_checkpoint",{}).get(entry_id)
+            samples=remember_checkpoint(importer._measurement_integrity.get("checkpoint_samples",[]),checkpoint,now)
+            checks={k:v for k,v in importer._measurement_integrity.get("rechecks",{}).items()
+                    if int(k)+HOUR>=now-HISTORY_AGE}
+            for incident in incidents:
+                if incident["kind"]=="low_pulse":
+                    context=correlate(samples,incident["start"],incident["end"])
+                    if context is not None:
+                        incident["ble_context"]=context
+                    incident["rechecks"]=[{"hour":int(k),"status":v["status"],
+                                           "minutes":len(v["received"])}
+                                          for k,v in sorted(checks.items())
+                                          if int(k)<incident["end"] and int(k)+HOUR>incident["start"]]
             state={"incidents":incidents,"last_checked":now,
-                   "native_minutes":len(data),"device_check":status}
+                   "native_minutes":len(data),"device_check":status,
+                   "checkpoint_samples":samples,"rechecks":checks}
             importer._measurement_integrity=state
             await importer._store.async_save(importer._snapshot())
             importer._notify_health()
