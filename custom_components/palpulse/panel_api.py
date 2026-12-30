@@ -308,6 +308,63 @@ async def ws_panel_info(hass, connection, msg) -> None:
 
 @websocket_api.require_admin
 @websocket_api.websocket_command({
+    probatio.Required("type"): "palpulse/download_diagnostics",
+    probatio.Required("entry_id"): str,
+})
+@websocket_api.async_response
+async def ws_download_diagnostics(hass, connection, msg) -> None:
+    """Export one loaded meter. Never initiate a replay, repair or backup."""
+    from .diagnostic_export import AGE, HOUR, snapshot, safe_rows, build_zip
+    from .measurement_integrity_runtime import _device_series
+
+    entry_id = msg["entry_id"]
+    importer = hass.data.get(DOMAIN, {}).get(entry_id)
+    if importer is None or not any(e.entry_id == entry_id for e in hass.config_entries.async_entries(DOMAIN)):
+        connection.send_error(msg["id"], "not_found", "PalPulse meter not loaded")
+        return
+    busy = hass.data.setdefault(f"{DOMAIN}_diagnostic_export_busy", set())
+    if entry_id in busy:
+        connection.send_error(msg["id"], "busy", "Diagnostic export already running")
+        return
+    busy.add(entry_id)
+    try:
+        now = int(time.time())
+        async with importer._lock:
+            data = snapshot(importer,
+                hass.data.get(f"{DOMAIN}_checkpoint", {}).get(entry_id),
+                hass.data.get(f"{DOMAIN}_checkpoint_delivery", {}).get(entry_id),
+                hass.data.get(f"{DOMAIN}_history_delivery", {}).get(entry_id), now)
+        start = (now-AGE)//HOUR*HOUR-HOUR
+        end = now//HOUR*HOUR+HOUR
+        ids = {"energy": importer.statistic_id, "cost": f"{DOMAIN}:powerpal_{importer.mac}_cost"}
+        errors = {}
+        recorder = {}
+        try:
+            def read():
+                return statistics_during_period(hass, datetime.fromtimestamp(start, timezone.utc),
+                    datetime.fromtimestamp(end, timezone.utc), set(ids.values()),
+                    "hour", {}, {"sum", "state", "change"})
+            rows = await get_instance(hass).async_add_executor_job(read)
+            recorder = {k: safe_rows(rows.get(sid, []), start, end) for k,sid in ids.items()}
+        except Exception as err:
+            errors["recorder"] = type(err).__name__
+        try:
+            devices, _ = await _device_series(importer, now)
+        except Exception as err:
+            devices = {}
+            errors["device_statistics"] = type(err).__name__
+        result = await hass.async_add_executor_job(build_zip, data, recorder, devices, errors,
+                                                    now, None, hass.config.time_zone)
+        connection.send_result(msg["id"], result)
+    except Exception:
+        _LOGGER.exception("PalPulse diagnostic export failed")
+        connection.send_error(msg["id"], "export_failed", "Unable to prepare diagnostic ZIP")
+    finally:
+        busy.discard(entry_id)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
     probatio.Required("type"): REPLAY_WS_TYPE,
     probatio.Required("entry_id"): str,
     probatio.Required("confirm"): bool,
@@ -870,6 +927,7 @@ def async_register_panel_api(hass) -> None:
     if hass.data.get(key):
         return
     websocket_api.async_register_command(hass, ws_panel_info)
+    websocket_api.async_register_command(hass, ws_download_diagnostics)
     websocket_api.async_register_command(hass, ws_replay_checkpoint)
     websocket_api.async_register_command(hass, ws_save_settings)
     websocket_api.async_register_command(hass, ws_link_verified_cost)
