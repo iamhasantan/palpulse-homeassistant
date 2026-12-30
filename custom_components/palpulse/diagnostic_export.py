@@ -5,6 +5,7 @@ import base64
 import csv
 from datetime import datetime, timezone
 import io
+from importlib.metadata import PackageNotFoundError, version
 import json
 import math
 from pathlib import Path
@@ -113,6 +114,11 @@ def snapshot(importer, checkpoint, delivery, history_delivery, now):
 
 def build_zip(data, recorder, devices, errors, now, ha_version, tz):
     """Compress detached data off the event loop; no file system writes."""
+    if ha_version is None:
+        try:
+            ha_version = version("homeassistant")
+        except PackageNotFoundError:
+            ha_version = "unknown"
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as z:
         def put(name, obj):
