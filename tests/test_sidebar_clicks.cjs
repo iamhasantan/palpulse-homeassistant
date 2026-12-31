@@ -338,6 +338,15 @@ async function click(fields) {
   assert.match(panel.shadowRoot.innerHTML,/365\.00/);
   assert.match(panel.shadowRoot.innerHTML,/measurement uncertainty/);
   assert.doesNotMatch(panel.shadowRoot.innerHTML,/Projection withheld/);
+  Object.assign(state.meters[0].overview,{forecast_basis:"month",forecast_partial:true,forecast_month_elapsed_days:30});
+  panel.render();
+  assert.match(panel.shadowRoot.innerHTML,/25\/30 completed month days/);
+  Object.assign(state.meters[0].overview,{forecast_basis:"recent_30_days"});
+  panel.render();
+  assert.match(panel.shadowRoot.innerHTML,/recent-history estimate/);
+  Object.assign(state.meters[0].overview,{estimated_month_cost:null,forecast_days_available:6,forecast_status:"insufficient_days"});
+  panel.render();
+  assert.match(panel.shadowRoot.innerHTML,/Need 7 complete cost days · 6 available/);
   assert.match(panel.shadowRoot.innerHTML,/Scheduled free window/);
   assert.match(panel.shadowRoot.innerHTML,/class="usage-bar missing-bar"/);
   await click({chartRange:"7d"});

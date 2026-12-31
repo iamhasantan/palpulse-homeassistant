@@ -206,7 +206,8 @@ def annotate_overview(overview, incidents):
         for kind in ("energy","cost"):
             overview[f"{prefix}_{kind}"]["suspect"]=suspect
         if prefix=="month":
-            overview["forecast_suspect"]=suspect
+            overview["forecast_suspect"]=suspect or any(
+                affected(first,last) for first,last in overview.get("forecast_sample_intervals",[]))
     yesterday=midnight(day-timedelta(days=1),zone)
     overview["comparison_suspect"] = affected(today,end) or affected(
         yesterday,min(today,yesterday+max(0,end-today)))
