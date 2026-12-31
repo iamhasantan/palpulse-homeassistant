@@ -205,13 +205,11 @@ def annotate_overview(overview, incidents):
         suspect=affected(start,end)
         for kind in ("energy","cost"):
             overview[f"{prefix}_{kind}"]["suspect"]=suspect
-        if prefix=="month" and suspect:
-            overview["estimated_month_cost"]=None
-            overview["forecast_days"]=None
-            overview["forecast_suspect"]=True
+        if prefix=="month":
+            overview["forecast_suspect"]=suspect
     yesterday=midnight(day-timedelta(days=1),zone)
-    if affected(today,end) or affected(yesterday,min(today,yesterday+max(0,end-today))):
-        overview["energy_change"]=overview["cost_change"]=None
+    overview["comparison_suspect"] = affected(today,end) or affected(
+        yesterday,min(today,yesterday+max(0,end-today)))
     for row in overview["hourly"]:
         row["suspect"]=affected(row["start"],row["start"]+HOUR)
     for row in overview["daily"]:

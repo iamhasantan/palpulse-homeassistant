@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.2b17
+
+Beta. Advisory measurement uncertainty and on-demand Signal Finder.
+
+- Keep valid monthly cost projections and day-on-day comparisons visible, with measurement uncertainty labels. Continue withholding forecasts or comparisons when underlying Recorder evidence is insufficient; no estimated replacement energy.
+- Add Diagnostics > Connection > Signal Finder with fresh connected BLE RSSI, approximate one-second updates, rolling 60-second graph and statistics, optional sound and automatic stop on leaving, hiding or after 15 minutes.
+- Live Signal Finder requires ESPHome 1.2b3 (older firmware continues normal diagnostics and forecast functionality). No change to energy/cost recording, strict repairs, backups, checkpoint or ACK policies.
+
+
 ## 1.0.2b16
 
 Beta. Diagnostics control centre redesign.

@@ -231,6 +231,8 @@ async def ws_panel_info(hass, connection, msg) -> None:
             enabled = False
             reason = "Matching ESPHome replay action not installed. Check firmware and ACK action setup."
         item["checkpoint"] = checkpoint
+        from .signal_finder import signal_action
+        item["signal_finder_available"] = bool(signal_action(hass, importer))
         from .pulse_diagnostics import panel_evidence
         async with importer._lock:
             item["diagnostic_evidence"] = panel_evidence(
@@ -928,12 +930,30 @@ async def ws_missing_cost_apply(hass, connection, msg) -> None:
         })
 
 
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    probatio.Required("type"): "palpulse/signal_sample",
+    probatio.Required("entry_id"): str,
+})
+@websocket_api.async_response
+async def ws_signal_sample(hass, connection, msg) -> None:
+    """Request one fresh RSSI sample from the configured meter only."""
+    from .signal_finder import request_sample
+    entry_id = msg["entry_id"]
+    importer = hass.data.get(DOMAIN, {}).get(entry_id)
+    if importer is None:
+        connection.send_result(msg["id"], {"status": "unsupported", "rssi": None})
+        return
+    connection.send_result(msg["id"], await request_sample(hass, importer, entry_id))
+
+
 def async_register_panel_api(hass) -> None:
     """The WebSocket commands belong to HA's lifetime, not one meter entry."""
     key = f"{DOMAIN}_panel_api_registered"
     if hass.data.get(key):
         return
     websocket_api.async_register_command(hass, ws_panel_info)
+    websocket_api.async_register_command(hass, ws_signal_sample)
     websocket_api.async_register_command(hass, ws_download_diagnostics)
     websocket_api.async_register_command(hass, ws_replay_checkpoint)
     websocket_api.async_register_command(hass, ws_save_settings)

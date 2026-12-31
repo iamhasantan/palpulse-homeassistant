@@ -75,10 +75,22 @@ class MeasurementTests(unittest.TestCase):
         o=build_overview([],[],now,zone)
         o["today_energy"]["value"]=42.03
         o["estimated_month_cost"]=99
+        o["forecast_days"]=27
+        o["energy_change"]=12.5
+        o["cost_change"]=-5
         annotate_overview(o,[{"start":BASE+1800,"end":BASE+6600}])
         self.assertTrue(o["today_energy"]["suspect"])
         self.assertEqual(o["today_energy"]["value"],42.03)
-        self.assertIsNone(o["estimated_month_cost"])
+        self.assertEqual(o["estimated_month_cost"],99)
+        self.assertEqual(o["forecast_days"],27)
+        self.assertEqual(o["energy_change"],12.5)
+        self.assertEqual(o["cost_change"],-5)
+        self.assertTrue(o["forecast_suspect"])
+        self.assertTrue(o["comparison_suspect"])
+        missing=build_overview([],[],now,zone)
+        annotate_overview(missing,[{"start":BASE+1800,"end":BASE+6600}])
+        self.assertIsNone(missing["estimated_month_cost"])
+        self.assertIsNone(missing["energy_change"])
         self.assertTrue(any(r["suspect"] for r in o["hourly"]))
 
 class RuntimeTests(unittest.IsolatedAsyncioTestCase):
