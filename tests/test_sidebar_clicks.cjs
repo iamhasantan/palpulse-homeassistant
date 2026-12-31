@@ -137,6 +137,7 @@ const fakeHass = {
   },
   async callWS(message) {
     effects.webSocket.push(message);
+    if (message.type === "palpulse/signal_sample") return {status:"ok",rssi:-75};
     if (message.type === "palpulse/download_diagnostics") {
       return {filename:"palpulse-diagnostics-test.zip",base64:"UEs="};
     }
@@ -290,6 +291,21 @@ async function click(fields) {
   await click({tab:"debug",openSection:"ble"});
   await click({debugSection:"recording"});
   assert.ok(panel.shadowRoot.innerHTML.includes("ESP32 checkpoint"));
+  // Live Signal Finder is opt-in, scoped to the selected meter and stops on navigation.
+  state.meters[0].signal_finder_available=true;
+  await click({tab:"debug",openSection:"ble"});
+  assert.match(panel.shadowRoot.innerHTML,/Start Signal Finder/);
+  await click({"signal-toggle":""});
+  assert.match(panel.shadowRoot.innerHTML,/-75 dBm/);
+  assert.equal(effects.webSocket.at(-1).type,"palpulse/signal_sample");
+  assert.equal(effects.webSocket.at(-1).entry_id,"meter-one");
+  await click({debugSection:"recording"});
+  assert.equal(panel._signalSession,null);
+  await click({tab:"debug",openSection:"ble"});
+  await click({"signal-toggle":""});
+  await click({"signal-toggle":""});
+  assert.equal(panel._signalSession,null);
+  delete state.meters[0].signal_finder_available;
   // Conditional energy repair action must remain present in the protected tools.
   state.meters[0].energy_gap_previews=[{gap_start:1794412800,missing_kwh:0.8}];
   await click({debugSection:"tools"});
@@ -317,6 +333,11 @@ async function click(fields) {
   assert.match(panel.shadowRoot.innerHTML,/11\.25 kWh/);
   assert.match(panel.shadowRoot.innerHTML,/245\.60 kWh/);
   assert.match(panel.shadowRoot.innerHTML,/300\/301 hours recorded/);
+  Object.assign(state.meters[0].overview,{estimated_month_cost:365,forecast_days:25,forecast_suspect:true,comparison_suspect:true,energy_change:-2});
+  panel.render();
+  assert.match(panel.shadowRoot.innerHTML,/365\.00/);
+  assert.match(panel.shadowRoot.innerHTML,/measurement uncertainty/);
+  assert.doesNotMatch(panel.shadowRoot.innerHTML,/Projection withheld/);
   assert.match(panel.shadowRoot.innerHTML,/Scheduled free window/);
   assert.match(panel.shadowRoot.innerHTML,/class="usage-bar missing-bar"/);
   await click({chartRange:"7d"});
