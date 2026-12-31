@@ -106,6 +106,7 @@ assert.match(healthPanel.recoveryActivity({recovery_activity:[{hour:1794420000, 
 const energy = "palpulse:powerpal_d8a5d6d91964_energy";
 const cost = "palpulse:powerpal_d8a5d6d91964_cost";
 const state = {
+  release_watch:{installed:"1.0.2b18",channel:"stable",status:"up_to_date",available:null},
   meters: [{
     entry_id: "meter-one",
     title: "Test Powerpal",
@@ -137,6 +138,10 @@ const fakeHass = {
   },
   async callWS(message) {
     effects.webSocket.push(message);
+    if (message.type === "palpulse/update_preferences") {
+      state.release_watch={...state.release_watch,channel:message.channel||state.release_watch.channel,status:"available",available:{version:"1.0.2b19",prerelease:true}};
+      return state.release_watch;
+    }
     if (message.type === "palpulse/signal_sample") return {status:"ok",rssi:-75};
     if (message.type === "palpulse/download_diagnostics") {
       return {filename:"palpulse-diagnostics-test.zip",base64:"UEs="};
@@ -255,6 +260,15 @@ async function click(fields) {
     assert.equal(panel._tab,tab);
     assert.ok(panel.shadowRoot.innerHTML.includes(heading),tab+" did not render");
   }
+  await click({tab:"settings"});
+  assert.match(panel.shadowRoot.innerHTML,/Software updates/);
+  assert.match(panel.shadowRoot.innerHTML,/Stable \+ betas/);
+  await click({updateChannel:"beta"});
+  assert.equal(effects.webSocket.at(-1).channel,"beta");
+  assert.match(panel.shadowRoot.innerHTML,/1\.0\.2b19/);
+  await click({"update-check":""});
+  assert.equal(effects.webSocket.at(-1).type,"palpulse/update_preferences");
+  delete state.release_watch;
   await click({tab:"debug"});
   await click({debugSection:"connection"});
   assert.ok(panel.shadowRoot.innerHTML.includes("Connection history"));
@@ -338,6 +352,15 @@ async function click(fields) {
   assert.match(panel.shadowRoot.innerHTML,/365\.00/);
   assert.match(panel.shadowRoot.innerHTML,/measurement uncertainty/);
   assert.doesNotMatch(panel.shadowRoot.innerHTML,/Projection withheld/);
+  Object.assign(state.meters[0].overview,{forecast_basis:"month",forecast_partial:true,forecast_month_elapsed_days:30});
+  panel.render();
+  assert.match(panel.shadowRoot.innerHTML,/25\/30 completed month days/);
+  Object.assign(state.meters[0].overview,{forecast_basis:"recent_30_days"});
+  panel.render();
+  assert.match(panel.shadowRoot.innerHTML,/recent-history estimate/);
+  Object.assign(state.meters[0].overview,{estimated_month_cost:null,forecast_days_available:6,forecast_status:"insufficient_days"});
+  panel.render();
+  assert.match(panel.shadowRoot.innerHTML,/Need 7 complete cost days · 6 available/);
   assert.match(panel.shadowRoot.innerHTML,/Scheduled free window/);
   assert.match(panel.shadowRoot.innerHTML,/class="usage-bar missing-bar"/);
   await click({chartRange:"7d"});

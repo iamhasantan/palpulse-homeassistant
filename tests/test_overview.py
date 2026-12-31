@@ -32,6 +32,43 @@ class OverviewTests(unittest.TestCase):
         self.assertIsNone(out["hourly"][-2]["energy"])
         self.assertIsNone(out["hourly"][-1]["energy"])
         self.assertIsNone(out["energy_change"])
+    def test_forecast_survives_missing_month_hour(self):
+        now=int(datetime(2026,12,31,14,tzinfo=ZoneInfo(ZONE)).timestamp())
+        gap=int(datetime(2026,12,10,13,tzinfo=ZoneInfo(ZONE)).timestamp())
+        rows=[r for r in self.fixture(now) if r["start"]!=gap]
+        out=build_overview(rows,rows,now,ZONE,cost_enabled=True)
+        self.assertFalse(out["month_cost"]["complete"])
+        self.assertEqual(out["forecast_days"],29)
+        self.assertEqual(out["forecast_month_elapsed_days"],30)
+        self.assertEqual(out["forecast_basis"],"month")
+        self.assertTrue(out["forecast_partial"])
+        self.assertEqual(out["estimated_month_cost"],31*12)
+        self.assertEqual(out["month_cost"]["recorded"],30*24+14-2)
+    def test_early_month_uses_recent_complete_days(self):
+        now=int(datetime(2027,1,2,10,tzinfo=ZoneInfo(ZONE)).timestamp())
+        rows=self.fixture(now)
+        out=build_overview(rows,rows,now,ZONE,cost_enabled=True)
+        self.assertEqual(out["forecast_month_days"],1)
+        self.assertEqual(out["forecast_days"],30)
+        self.assertEqual(out["forecast_basis"],"recent_30_days")
+        self.assertTrue(out["forecast_partial"])
+        self.assertEqual(out["estimated_month_cost"],31*12)
+    def test_insufficient_days_are_counted_not_assumed_zero(self):
+        now=int(datetime(2026,12,31,14,tzinfo=ZoneInfo(ZONE)).timestamp())
+        first=midnight(datetime(2026,12,25).date(),ZoneInfo(ZONE))-3600
+        rows=[r for r in self.fixture(now) if r["start"]>=first]
+        out=build_overview(rows,rows,now,ZONE,cost_enabled=True)
+        self.assertEqual(out["forecast_days_available"],6)
+        self.assertIsNone(out["estimated_month_cost"])
+        self.assertEqual(out["forecast_status"],"insufficient_days")
+    def test_seven_complete_days_and_zero_cost_are_valid(self):
+        now=int(datetime(2026,12,31,14,tzinfo=ZoneInfo(ZONE)).timestamp())
+        first=midnight(datetime(2026,12,24).date(),ZoneInfo(ZONE))-3600
+        rows=[{**r,"sum":0} for r in self.fixture(now) if r["start"]>=first]
+        out=build_overview(rows,rows,now,ZONE,cost_enabled=True)
+        self.assertEqual(out["forecast_days"],7)
+        self.assertEqual(out["estimated_month_cost"],0)
+        self.assertTrue(out["forecast_partial"])
     def test_cost_disabled_is_not_zero_and_no_forecast(self):
         now=int(datetime(2026,12,2,10,tzinfo=ZoneInfo(ZONE)).timestamp())
         rows=self.fixture(now)

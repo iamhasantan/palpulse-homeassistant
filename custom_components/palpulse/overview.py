@@ -17,7 +17,7 @@ def midnight(day, zone):
 def overview_bounds(now, zone_name):
     zone=ZoneInfo(zone_name)
     today=datetime.fromtimestamp(now,zone).date()
-    first=min(today.replace(day=1),today-timedelta(days=29),today-timedelta(days=1))
+    first=min(today.replace(day=1),today-timedelta(days=30),today-timedelta(days=1))
     return midnight(first,zone)//HOUR*HOUR-HOUR, int(now)//HOUR*HOUR
 
 def _number(value):
@@ -71,10 +71,25 @@ def build_overview(energy_rows,cost_rows,now,zone_name,versions=(),cost_enabled=
     daily_cost=_aggregate(cost,start,end)
     monthly_energy=_aggregate(energy,month,end)
     monthly_cost=_aggregate(cost,month,end)
+    # Forecast only from complete local days, rather than demanding an
+    # uninterrupted month. A partial day can bias time-of-use and supply
+    # charges; never treat missing hours as zero or invent Recorder readings.
     full_days=today.day-1
-    completed_cost=_aggregate(cost,month,start)
-    forecast=(completed_cost["value"]/full_days*monthrange(today.year,today.month)[1]
-              if full_days>=7 and completed_cost["complete"] else None)
+    samples=[]
+    for offset in range(30,0,-1):
+        day=today-timedelta(days=offset)
+        first=midnight(day,zone)
+        last=midnight(day+timedelta(days=1),zone)
+        aggregate=_aggregate(cost,first,last)
+        if aggregate["complete"]:
+            samples.append((first,last,aggregate["value"]))
+    month_samples=[s for s in samples if s[0]>=month]
+    selected=month_samples if len(month_samples)>=7 else samples
+    basis="month" if len(month_samples)>=7 else "recent_30_days"
+    forecast=(sum(s[2] for s in selected)/len(selected)*monthrange(today.year,today.month)[1]
+              if len(selected)>=7 else None)
+    forecast_status=("disabled" if not cost_enabled else "unaligned_boundary"
+                     if start%HOUR else "insufficient_days" if forecast is None else "available")
     try:
         tariffs=validate_versions(versions or [])
     except (ValueError,TypeError):
@@ -112,5 +127,13 @@ def build_overview(energy_rows,cost_rows,now,zone_name,versions=(),cost_enabled=
             "today_cost":daily_cost,"month_energy":monthly_energy,"month_cost":monthly_cost,
             "energy_change":_comparison(daily_energy,_aggregate(energy,previous,previous_end)),
             "cost_change":_comparison(daily_cost,_aggregate(cost,previous,previous_end)),
-            "estimated_month_cost":forecast,"forecast_days":full_days if forecast is not None else None,
+            "estimated_month_cost":forecast,
+            "forecast_days":len(selected) if forecast is not None else None,
+            "forecast_days_available":len(samples),
+            "forecast_month_days":len(month_samples),
+            "forecast_month_elapsed_days":full_days,
+            "forecast_basis":basis if forecast is not None else None,
+            "forecast_partial":forecast is not None and (basis!="month" or len(month_samples)<full_days),
+            "forecast_status":forecast_status,
+            "forecast_sample_intervals":[[s[0],s[1]] for s in selected] if forecast is not None else [],
             "cost_enabled":cost_enabled,"hourly":hourly,"daily":daily}

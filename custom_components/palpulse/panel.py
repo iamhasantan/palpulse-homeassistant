@@ -51,11 +51,22 @@ async def async_setup_panel(hass) -> None:
         config={"version": PANEL_VERSION},
     )
     hass.data[PANEL_KEY] = True
+    try:
+        from .release_watch import KEY, ReleaseWatch
+        watch = ReleaseWatch(hass, PANEL_VERSION)
+        await watch.load()
+        hass.data[KEY] = watch
+        watch.start()
+    except Exception:
+        _LOGGER.exception("PalPulse release notifications unavailable; metering remains active")
 
 
 def async_remove_panel_if_unused(hass) -> None:
     """Keep a single panel until the last PalPulse config entry unloads."""
     if hass.data.get(DOMAIN):
         return
+    from .release_watch import KEY
+    if watch := hass.data.pop(KEY, None):
+        watch.stop()
     if hass.data.pop(PANEL_KEY, False):
         frontend.async_remove_panel(hass, PANEL_PATH, warn_if_unknown=False)
