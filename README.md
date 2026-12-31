@@ -119,3 +119,7 @@ PalPulse has automated accounting, recovery and integration validation tests. Pr
 Please include your Home Assistant, PalPulse and ESPHome versions, a description of the issue and relevant anonymised logs when reporting a problem.
 
 PalPulse is an independent community project, not affiliated with Powerpal or Home Assistant. It is licensed under the [MIT licence](LICENSE). Thank you to everyone who has shared their Powerpal protocol research and helped test the integration.
+
+### Update notifications
+
+PalPulse Settings includes **Software updates**: Off, Stable only (default), or Stable + betas. Checks public GitHub release metadata on startup and every six hours, with Check now and release notes. The preference applies to all meters; notifications never install updates or change HACS prerelease settings. Enable prereleases in HACS separately when installing a beta. This monitors the Home Assistant integration, not ESPHome firmware.

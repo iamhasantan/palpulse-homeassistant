@@ -106,6 +106,7 @@ assert.match(healthPanel.recoveryActivity({recovery_activity:[{hour:1794420000, 
 const energy = "palpulse:powerpal_d8a5d6d91964_energy";
 const cost = "palpulse:powerpal_d8a5d6d91964_cost";
 const state = {
+  release_watch:{installed:"1.0.2b18",channel:"stable",status:"up_to_date",available:null},
   meters: [{
     entry_id: "meter-one",
     title: "Test Powerpal",
@@ -137,6 +138,10 @@ const fakeHass = {
   },
   async callWS(message) {
     effects.webSocket.push(message);
+    if (message.type === "palpulse/update_preferences") {
+      state.release_watch={...state.release_watch,channel:message.channel||state.release_watch.channel,status:"available",available:{version:"1.0.2b19",prerelease:true}};
+      return state.release_watch;
+    }
     if (message.type === "palpulse/signal_sample") return {status:"ok",rssi:-75};
     if (message.type === "palpulse/download_diagnostics") {
       return {filename:"palpulse-diagnostics-test.zip",base64:"UEs="};
@@ -255,6 +260,15 @@ async function click(fields) {
     assert.equal(panel._tab,tab);
     assert.ok(panel.shadowRoot.innerHTML.includes(heading),tab+" did not render");
   }
+  await click({tab:"settings"});
+  assert.match(panel.shadowRoot.innerHTML,/Software updates/);
+  assert.match(panel.shadowRoot.innerHTML,/Stable \+ betas/);
+  await click({updateChannel:"beta"});
+  assert.equal(effects.webSocket.at(-1).channel,"beta");
+  assert.match(panel.shadowRoot.innerHTML,/1\.0\.2b19/);
+  await click({"update-check":""});
+  assert.equal(effects.webSocket.at(-1).type,"palpulse/update_preferences");
+  delete state.release_watch;
   await click({tab:"debug"});
   await click({debugSection:"connection"});
   assert.ok(panel.shadowRoot.innerHTML.includes("Connection history"));

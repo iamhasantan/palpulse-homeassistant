@@ -4,6 +4,8 @@
 
 Beta. Monthly projections no longer require an uninterrupted billing month.
 
+- Add global release notifications in Settings with Off, Stable only (default), and Stable + betas/RCs; check on startup and every six hours, or manually. Persist channel and last notified version, display release notes and an update banner. No automatic installation; HACS remains responsible for updates.
+
 - Estimate a full calendar month's cost using at least seven complete local cost days from this month, excluding incomplete days without treating missing hours as zero.
 - When the month has fewer than seven complete days, use complete days from the preceding 30 days, if sufficient, and explicitly label the recent-history estimate.
 - Display sample coverage and measurement uncertainty; report the actual number of available complete days when a projection cannot be calculated.

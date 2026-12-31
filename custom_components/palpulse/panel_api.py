@@ -309,7 +309,10 @@ async def ws_panel_info(hass, connection, msg) -> None:
             _LOGGER.warning("PalPulse overview statistics unavailable: %s",err)
             item["overview"] = None
         meters.append(item)
-    connection.send_result(msg["id"], {"meters": meters, "generated_at": int(time.time())})
+    from .release_watch import KEY
+    watch = hass.data.get(KEY)
+    connection.send_result(msg["id"], {"meters": meters, "generated_at": int(time.time()),
+                                      "release_watch": watch.snapshot() if watch else None})
 
 
 @websocket_api.require_admin
@@ -947,6 +950,26 @@ async def ws_signal_sample(hass, connection, msg) -> None:
     connection.send_result(msg["id"], await request_sample(hass, importer, entry_id))
 
 
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    probatio.Required("type"): "palpulse/update_preferences",
+    probatio.Optional("channel"): str,
+})
+@websocket_api.async_response
+async def ws_update_preferences(hass, connection, msg) -> None:
+    from .release_watch import KEY
+    watch = hass.data.get(KEY)
+    if watch is None:
+        connection.send_error(msg["id"], "unavailable", "Release monitoring unavailable")
+        return
+    try:
+        result = await watch.set_channel(msg["channel"]) if "channel" in msg else await watch.check()
+    except (ValueError, OSError):
+        connection.send_error(msg["id"], "update_error", "Unable to save update preferences")
+        return
+    connection.send_result(msg["id"], result)
+
+
 def async_register_panel_api(hass) -> None:
     """The WebSocket commands belong to HA's lifetime, not one meter entry."""
     key = f"{DOMAIN}_panel_api_registered"
@@ -954,6 +977,7 @@ def async_register_panel_api(hass) -> None:
         return
     websocket_api.async_register_command(hass, ws_panel_info)
     websocket_api.async_register_command(hass, ws_signal_sample)
+    websocket_api.async_register_command(hass, ws_update_preferences)
     websocket_api.async_register_command(hass, ws_download_diagnostics)
     websocket_api.async_register_command(hass, ws_replay_checkpoint)
     websocket_api.async_register_command(hass, ws_save_settings)
